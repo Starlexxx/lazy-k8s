@@ -7,6 +7,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
+
+	"github.com/Starlexxx/lazy-k8s/internal/utils"
 )
 
 type NodeInfo struct {
@@ -107,7 +109,7 @@ func GetNodeCapacity(node *corev1.Node) (cpu string, memory string) {
 	memQty := node.Status.Capacity[corev1.ResourceMemory]
 
 	cpu = cpuQty.String()
-	memory = fmt.Sprintf("%.1fGi", float64(memQty.Value())/(1024*1024*1024))
+	memory = fmt.Sprintf("%.1fGi", float64(memQty.Value())/utils.GB)
 
 	return cpu, memory
 }

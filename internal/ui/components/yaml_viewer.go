@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
+	"github.com/Starlexxx/lazy-k8s/internal/utils"
 )
 
 type YamlViewer struct {
@@ -25,18 +26,9 @@ type YamlViewer struct {
 }
 
 func NewYamlViewer(styles *theme.Styles) *YamlViewer {
-	ti := textinput.New()
-	ti.Placeholder = "search..."
-	ti.CharLimit = 100
-	ti.Width = 30
-	ti.Prompt = "/ "
-	ti.PromptStyle = lipgloss.NewStyle().Foreground(styles.Primary)
-	ti.TextStyle = lipgloss.NewStyle().Foreground(styles.Text)
-	ti.PlaceholderStyle = lipgloss.NewStyle().Foreground(styles.MutedColor)
-
 	return &YamlViewer{
 		styles:      styles,
-		searchInput: ti,
+		searchInput: newViewerSearch(styles),
 		matchLines:  make([]int, 0),
 	}
 }
@@ -45,6 +37,10 @@ func (y *YamlViewer) SetContent(content string) {
 	y.content = content
 	y.lines = strings.Split(content, "\n")
 	y.offset = 0
+}
+
+func (y *YamlViewer) maxOffset() int {
+	return max(len(y.lines)-viewerBodyRows(y.styles.Modal, y.height), 0)
 }
 
 func (y *YamlViewer) Update(msg tea.Msg) (*YamlViewer, tea.Cmd) {
@@ -104,7 +100,7 @@ func (y *YamlViewer) Update(msg tea.Msg) (*YamlViewer, tea.Cmd) {
 				y.offset--
 			}
 		case "down", "j":
-			maxOffset := max(len(y.lines)-y.height+6, 0)
+			maxOffset := y.maxOffset()
 
 			if y.offset < maxOffset {
 				y.offset++
@@ -112,18 +108,16 @@ func (y *YamlViewer) Update(msg tea.Msg) (*YamlViewer, tea.Cmd) {
 		case "g":
 			y.offset = 0
 		case "G":
-			maxOffset := max(len(y.lines)-y.height+6, 0)
-
-			y.offset = maxOffset
+			y.offset = y.maxOffset()
 		case "pgup", "ctrl+u":
-			y.offset -= y.height / 2
+			y.offset -= pageStep(y.height)
 			if y.offset < 0 {
 				y.offset = 0
 			}
 		case "pgdown", "ctrl+d":
-			maxOffset := max(len(y.lines)-y.height+6, 0)
+			maxOffset := y.maxOffset()
 
-			y.offset += y.height / 2
+			y.offset += pageStep(y.height)
 			if y.offset > maxOffset {
 				y.offset = maxOffset
 			}
@@ -152,6 +146,7 @@ func (y *YamlViewer) performSearch() {
 func (y *YamlViewer) View(width, height int) string {
 	y.width = width
 	y.height = height
+	layout := layoutViewer(y.styles.Modal, width, height)
 
 	var b strings.Builder
 
@@ -169,38 +164,26 @@ func (y *YamlViewer) View(width, height int) string {
 	b.WriteString("\n")
 
 	if y.searchActive {
-		y.searchInput.Width = width - 10
+		y.searchInput.Width = layout.controlWidth
 		b.WriteString(y.searchInput.View())
 		b.WriteString("\n")
 	} else if y.searchQuery != "" && len(y.matchLines) > 0 {
-		matchInfo := y.styles.StatusValue.Render(
-			lipgloss.NewStyle().Foreground(y.styles.Primary).Render(
-				" [" + y.searchQuery + "] " +
-					string(rune('0'+y.matchIndex+1)) + "/" +
-					string(rune('0'+len(y.matchLines))) + " matches",
-			),
-		)
-		b.WriteString(matchInfo)
+		label := matchLabel(y.searchQuery, y.matchIndex, len(y.matchLines))
+		matchInfo := lipgloss.NewStyle().Foreground(y.styles.Primary).Render(label)
+		b.WriteString(y.styles.StatusValue.Render(matchInfo))
 		b.WriteString("\n")
 	}
 
-	b.WriteString(strings.Repeat("─", width-4))
+	b.WriteString(layout.separator)
 	b.WriteString("\n")
 
-	visibleHeight := height - 7
-	if y.searchActive || (y.searchQuery != "" && len(y.matchLines) > 0) {
-		visibleHeight--
-	}
-
-	if visibleHeight < 1 {
-		visibleHeight = 1
-	}
-
+	showSearch := y.searchActive || (y.searchQuery != "" && len(y.matchLines) > 0)
+	visibleHeight := visibleViewerRows(y.styles.Modal, height, showSearch)
 	endIdx := min(y.offset+visibleHeight, len(y.lines))
 
 	for i := y.offset; i < endIdx; i++ {
 		line := y.lines[i]
-		highlighted := y.highlightLine(line, width-6)
+		highlighted := y.highlightLine(line, layout.lineWidth)
 		searchMatch := y.searchQuery != "" &&
 			strings.Contains(strings.ToLower(line), strings.ToLower(y.searchQuery))
 
@@ -218,27 +201,9 @@ func (y *YamlViewer) View(width, height int) string {
 		b.WriteString("\n")
 	}
 
-	if len(y.lines) > visibleHeight && width > 12 {
-		scrollPos := float64(y.offset) / float64(len(y.lines)-visibleHeight)
-		barWidth := width - 10
-		leftWidth := max(int(float64(barWidth)*scrollPos), 0)
+	b.WriteString(layout.scrollbar(y.styles.Muted, y.offset, len(y.lines), visibleHeight))
 
-		if leftWidth > barWidth {
-			leftWidth = barWidth
-		}
-
-		rightWidth := max(barWidth-leftWidth-1, 0)
-
-		indicator := strings.Repeat("─", leftWidth) + "█" + strings.Repeat("─", rightWidth)
-
-		b.WriteString("\n")
-		b.WriteString(y.styles.Muted.Render(indicator))
-	}
-
-	return y.styles.Modal.
-		Width(width - 4).
-		Height(height - 2).
-		Render(b.String())
+	return layout.modal.Render(b.String())
 }
 
 func (y *YamlViewer) isCurrentMatch(lineIdx int) bool {
@@ -250,9 +215,7 @@ func (y *YamlViewer) isCurrentMatch(lineIdx int) bool {
 }
 
 func (y *YamlViewer) highlightLine(line string, maxWidth int) string {
-	if len(line) > maxWidth {
-		line = line[:maxWidth-3] + "..."
-	}
+	line = utils.Truncate(line, maxWidth)
 
 	keyStyle := lipgloss.NewStyle().Foreground(y.styles.Primary)
 	valueStyle := lipgloss.NewStyle().Foreground(y.styles.Text)
@@ -294,8 +257,8 @@ func (y *YamlViewer) highlightLine(line string, maxWidth int) string {
 		return indent + keyStyle.Render(key) + valueStyle.Render(": "+value)
 	}
 
-	if strings.HasPrefix(trimmed, "- ") {
-		return indent + valueStyle.Render("- ") + valueStyle.Render(trimmed[2:])
+	if item, ok := strings.CutPrefix(trimmed, "- "); ok {
+		return indent + valueStyle.Render("- ") + valueStyle.Render(item)
 	}
 
 	return valueStyle.Render(line)

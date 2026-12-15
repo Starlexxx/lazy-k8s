@@ -18,7 +18,7 @@ func TestDeploymentsPanel_ViewNarrow(t *testing.T) {
 
 	panel.deployments = []appsv1.Deployment{testDeployment()}
 	panel.filtered = panel.deployments
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -39,7 +39,7 @@ func TestDeploymentsPanel_ViewWide(t *testing.T) {
 
 	panel.deployments = []appsv1.Deployment{testDeployment()}
 	panel.filtered = panel.deployments
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -65,7 +65,7 @@ func TestServicesPanel_ViewNarrow(t *testing.T) {
 
 	panel.services = []corev1.Service{testService()}
 	panel.filtered = panel.services
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -86,7 +86,7 @@ func TestServicesPanel_ViewWide(t *testing.T) {
 
 	panel.services = []corev1.Service{testService()}
 	panel.filtered = panel.services
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -112,7 +112,7 @@ func TestEventsPanel_ViewNarrow(t *testing.T) {
 
 	panel.events = []corev1.Event{testEvent()}
 	panel.filtered = panel.events
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -133,7 +133,7 @@ func TestEventsPanel_ViewWide(t *testing.T) {
 
 	panel.events = []corev1.Event{testEvent()}
 	panel.filtered = panel.events
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -155,7 +155,7 @@ func TestPVCPanel_ViewNarrow(t *testing.T) {
 
 	panel.pvcs = []corev1.PersistentVolumeClaim{testPVC()}
 	panel.filtered = panel.pvcs
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -176,7 +176,7 @@ func TestPVCPanel_ViewWide(t *testing.T) {
 
 	panel.pvcs = []corev1.PersistentVolumeClaim{testPVC()}
 	panel.filtered = panel.pvcs
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -202,7 +202,7 @@ func TestCronJobsPanel_ViewNarrow(t *testing.T) {
 
 	panel.cronjobs = []batchv1.CronJob{testCronJob()}
 	panel.filtered = panel.cronjobs
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -223,7 +223,7 @@ func TestCronJobsPanel_ViewWide(t *testing.T) {
 
 	panel.cronjobs = []batchv1.CronJob{testCronJob()}
 	panel.filtered = panel.cronjobs
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -249,7 +249,7 @@ func TestJobsPanel_ViewNarrow(t *testing.T) {
 
 	panel.jobs = []batchv1.Job{testJob()}
 	panel.filtered = panel.jobs
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -270,7 +270,7 @@ func TestJobsPanel_ViewWide(t *testing.T) {
 
 	panel.jobs = []batchv1.Job{testJob()}
 	panel.filtered = panel.jobs
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -291,7 +291,7 @@ func TestHPAPanel_ViewNarrow(t *testing.T) {
 
 	panel.hpas = []autoscalingv2.HorizontalPodAutoscaler{testHPA()}
 	panel.filtered = panel.hpas
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -312,7 +312,7 @@ func TestHPAPanel_ViewWide(t *testing.T) {
 
 	panel.hpas = []autoscalingv2.HorizontalPodAutoscaler{testHPA()}
 	panel.filtered = panel.hpas
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -338,7 +338,7 @@ func TestStatefulSetsPanel_ViewNarrow(t *testing.T) {
 
 	panel.statefulsets = []appsv1.StatefulSet{testStatefulSet()}
 	panel.filtered = panel.statefulsets
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -359,7 +359,7 @@ func TestStatefulSetsPanel_ViewWide(t *testing.T) {
 
 	panel.statefulsets = []appsv1.StatefulSet{testStatefulSet()}
 	panel.filtered = panel.statefulsets
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -385,7 +385,7 @@ func TestDaemonSetsPanel_ViewNarrow(t *testing.T) {
 
 	panel.daemonsets = []appsv1.DaemonSet{testDaemonSet()}
 	panel.filtered = panel.daemonsets
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -406,7 +406,7 @@ func TestDaemonSetsPanel_ViewWide(t *testing.T) {
 
 	panel.daemonsets = []appsv1.DaemonSet{testDaemonSet()}
 	panel.filtered = panel.daemonsets
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -432,7 +432,7 @@ func TestConfigMapsPanel_ViewNarrow(t *testing.T) {
 
 	panel.configmaps = []corev1.ConfigMap{testConfigMap()}
 	panel.filtered = panel.configmaps
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -453,7 +453,7 @@ func TestConfigMapsPanel_ViewWide(t *testing.T) {
 
 	panel.configmaps = []corev1.ConfigMap{testConfigMap()}
 	panel.filtered = panel.configmaps
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -474,7 +474,7 @@ func TestSecretsPanel_ViewNarrow(t *testing.T) {
 
 	panel.secrets = []corev1.Secret{testSecret()}
 	panel.filtered = panel.secrets
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -495,7 +495,7 @@ func TestSecretsPanel_ViewWide(t *testing.T) {
 
 	panel.secrets = []corev1.Secret{testSecret()}
 	panel.filtered = panel.secrets
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -521,7 +521,7 @@ func TestIngressPanel_ViewNarrow(t *testing.T) {
 
 	panel.ingresses = []networkingv1.Ingress{testIngress()}
 	panel.filtered = panel.ingresses
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -542,7 +542,7 @@ func TestIngressPanel_ViewWide(t *testing.T) {
 
 	panel.ingresses = []networkingv1.Ingress{testIngress()}
 	panel.filtered = panel.ingresses
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -568,7 +568,7 @@ func TestPVPanel_ViewNarrow(t *testing.T) {
 
 	panel.pvs = []corev1.PersistentVolume{testPV()}
 	panel.filtered = panel.pvs
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -589,7 +589,7 @@ func TestPVPanel_ViewWide(t *testing.T) {
 
 	panel.pvs = []corev1.PersistentVolume{testPV()}
 	panel.filtered = panel.pvs
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -615,7 +615,7 @@ func TestNetworkPoliciesPanel_ViewNarrow(t *testing.T) {
 
 	panel.networkPolicies = []networkingv1.NetworkPolicy{testNetworkPolicy()}
 	panel.filtered = panel.networkPolicies
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -636,7 +636,7 @@ func TestNetworkPoliciesPanel_ViewWide(t *testing.T) {
 
 	panel.networkPolicies = []networkingv1.NetworkPolicy{testNetworkPolicy()}
 	panel.filtered = panel.networkPolicies
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -657,7 +657,7 @@ func TestServiceAccountsPanel_ViewNarrow(t *testing.T) {
 
 	panel.serviceAccounts = []corev1.ServiceAccount{testServiceAccount()}
 	panel.filtered = panel.serviceAccounts
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -678,7 +678,7 @@ func TestServiceAccountsPanel_ViewWide(t *testing.T) {
 
 	panel.serviceAccounts = []corev1.ServiceAccount{testServiceAccount()}
 	panel.filtered = panel.serviceAccounts
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -699,7 +699,7 @@ func TestNamespacesPanel_ViewNarrow(t *testing.T) {
 
 	panel.namespaces = []corev1.Namespace{testNamespace()}
 	panel.filtered = panel.namespaces
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -720,7 +720,7 @@ func TestNamespacesPanel_ViewWide(t *testing.T) {
 
 	panel.namespaces = []corev1.Namespace{testNamespace()}
 	panel.filtered = panel.namespaces
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -734,56 +734,69 @@ func TestNamespacesPanel_ViewWide(t *testing.T) {
 	}
 }
 
-// TestAllPanels_WidthBoundary verifies that all 18 panels render without
-// panicking at the exact threshold where rendering switches from narrow
-// to wide mode. All panels use `width > 80` as the branch condition,
-// so width=80 exercises narrow rendering and width=81 exercises wide.
 func TestAllPanels_WidthBoundary(t *testing.T) {
 	client := createTestK8sClient()
 	styles := createTestStyles()
-	tests := []struct {
-		name  string
-		panel Panel
-	}{
-		{"Pods", NewPodsPanel(client, styles)},
-		{"Nodes", NewNodesPanel(client, styles)},
-		{"Deployments", NewDeploymentsPanel(client, styles)},
-		{"Services", NewServicesPanel(client, styles)},
-		{"Events", NewEventsPanel(client, styles)},
-		{"Namespaces", NewNamespacesPanel(client, styles)},
-		{"ConfigMaps", NewConfigMapsPanel(client, styles)},
-		{"Secrets", NewSecretsPanel(client, styles)},
-		{"CronJobs", NewCronJobsPanel(client, styles)},
-		{"Jobs", NewJobsPanel(client, styles)},
-		{"HPA", NewHPAPanel(client, styles)},
-		{"StatefulSets", NewStatefulSetsPanel(client, styles)},
-		{"DaemonSets", NewDaemonSetsPanel(client, styles)},
-		{"Ingress", NewIngressPanel(client, styles)},
-		{"PV", NewPVPanel(client, styles)},
-		{"PVC", NewPVCPanel(client, styles)},
-		{"NetworkPolicies", NewNetworkPoliciesPanel(client, styles)},
-		{"ServiceAccounts", NewServiceAccountsPanel(client, styles)},
+	panels := []Panel{
+		NewPodsPanel(client, styles),
+		NewNodesPanel(client, styles),
+		NewDeploymentsPanel(client, styles),
+		NewServicesPanel(client, styles),
+		NewEventsPanel(client, styles),
+		NewNamespacesPanel(client, styles),
+		NewConfigMapsPanel(client, styles),
+		NewSecretsPanel(client, styles),
+		NewCronJobsPanel(client, styles),
+		NewJobsPanel(client, styles),
+		NewHPAPanel(client, styles),
+		NewStatefulSetsPanel(client, styles),
+		NewDaemonSetsPanel(client, styles),
+		NewIngressPanel(client, styles),
+		NewPVPanel(client, styles),
+		NewPVCPanel(client, styles),
+		NewNetworkPoliciesPanel(client, styles),
+		NewServiceAccountsPanel(client, styles),
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name+"_at_80", func(t *testing.T) {
-			tt.panel.SetSize(80, 30)
-			tt.panel.SetFocused(true)
+	for _, panel := range panels {
+		t.Run(panel.Title(), func(t *testing.T) {
+			panel.SetFocused(true)
 
-			view := tt.panel.View()
-			if view == "" {
-				t.Fatal("View() returned empty string at width=80")
+			for _, width := range []int{maxCompactWidth, maxCompactWidth + 1, maxWideWidth, maxWideWidth + 1} {
+				panel.SetSize(width, testPanelHeight)
+
+				if panel.View() == "" {
+					t.Errorf("empty panel at width %d", width)
+				}
 			}
 		})
+	}
+}
 
-		t.Run(tt.name+"_at_81", func(t *testing.T) {
-			tt.panel.SetSize(81, 30)
-			tt.panel.SetFocused(true)
+func TestServicesPanel_ExternalIPBoundary(t *testing.T) {
+	const externalIP = "192.0.2.1"
 
-			view := tt.panel.View()
-			if view == "" {
-				t.Fatal("View() returned empty string at width=81")
-			}
-		})
+	panel := NewServicesPanel(createTestK8sClient(), createTestStyles())
+	svc := testService()
+
+	svc.Spec.ExternalIPs = []string{externalIP}
+	panel.Update(servicesLoadedMsg{services: []corev1.Service{svc}})
+
+	for _, tc := range []struct {
+		width                         int
+		showClusterIP, showExternalIP bool
+	}{
+		{maxCompactWidth, false, false},
+		{maxCompactWidth + 1, true, false},
+		{maxWideWidth, true, false},
+		{maxWideWidth + 1, true, true},
+	} {
+		panel.SetSize(tc.width, testPanelHeight)
+
+		view := panel.View()
+		if strings.Contains(view, svc.Spec.ClusterIP) != tc.showClusterIP ||
+			strings.Contains(view, externalIP) != tc.showExternalIP {
+			t.Errorf("unexpected service columns at width %d:\n%s", tc.width, view)
+		}
 	}
 }

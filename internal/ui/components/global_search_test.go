@@ -142,20 +142,17 @@ func TestGlobalSearchSetVisibleHeight(t *testing.T) {
 	gs.offset = 0
 
 	// Should scroll to make cursor visible
-	gs.SetVisibleHeight(10)
+	gs.SetVisibleHeight(testCompactHeight)
 
-	if gs.offset < 6 {
-		t.Errorf(
-			"expected offset >= 6 to make cursor 15 visible in 10 lines, got %d",
-			gs.offset,
-		)
+	if gs.cursor >= gs.offset+testCompactHeight {
+		t.Errorf("cursor %d outside visible range starting at %d", gs.cursor, gs.offset)
 	}
 
 	// Cursor above viewport
 	gs.cursor = 2
-	gs.offset = 10
+	gs.offset = testCompactHeight
 
-	gs.SetVisibleHeight(10)
+	gs.SetVisibleHeight(testCompactHeight)
 
 	if gs.offset != 2 {
 		t.Errorf("expected offset 2 to make cursor visible, got %d", gs.offset)
@@ -163,20 +160,20 @@ func TestGlobalSearchSetVisibleHeight(t *testing.T) {
 }
 
 func TestGlobalSearchPageMovement(t *testing.T) {
+	const expectedPageStep = 10
+
 	styles := createTestStyles()
 	gs := NewGlobalSearch(styles)
-	resultCount := 25
+	resultCount := expectedPageStep * 2
 
-	// ctrl+d jumps forward by 10
 	gs, _, _ = gs.Update(
 		tea.KeyMsg{Type: tea.KeyCtrlD}, resultCount,
 	)
 
-	if gs.Cursor() != 10 {
-		t.Errorf("expected cursor 10 after ctrl+d, got %d", gs.Cursor())
+	if gs.Cursor() != expectedPageStep {
+		t.Errorf("expected cursor %d after ctrl+d, got %d", expectedPageStep, gs.Cursor())
 	}
 
-	// ctrl+u jumps back by 10
 	gs, _, _ = gs.Update(
 		tea.KeyMsg{Type: tea.KeyCtrlU}, resultCount,
 	)

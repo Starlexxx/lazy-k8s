@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -98,7 +99,9 @@ const restartPatchFmt = `{"spec":{"template":{"metadata":{"annotations":` +
 // Kubernetes has no native restart API; a timestamp annotation makes the
 // controller perform a rolling update (matches kubectl rollout restart).
 func restartPatch() []byte {
-	return fmt.Appendf(nil, restartPatchFmt, metav1.Now().Format("2006-01-02T15:04:05Z"))
+	const restartTimestampLayout = time.DateOnly + "T" + time.TimeOnly + "Z"
+
+	return fmt.Appendf(nil, restartPatchFmt, metav1.Now().Format(restartTimestampLayout))
 }
 
 func (c *Client) UpdateDeployment(
@@ -162,6 +165,8 @@ func (c *Client) getOwnedReplicaSets(
 }
 
 func (c *Client) RollbackDeployment(ctx context.Context, namespace, name string) error {
+	const previousRevisionIndex = 1
+
 	namespace = c.ns(namespace)
 
 	ownedRS, err := c.getOwnedReplicaSets(ctx, namespace, name)
@@ -169,7 +174,7 @@ func (c *Client) RollbackDeployment(ctx context.Context, namespace, name string)
 		return err
 	}
 
-	if len(ownedRS) < 2 {
+	if len(ownedRS) <= previousRevisionIndex {
 		return ErrNoPreviousRevision
 	}
 
@@ -178,7 +183,7 @@ func (c *Client) RollbackDeployment(ctx context.Context, namespace, name string)
 		return fmt.Errorf("failed to get deployment: %w", err)
 	}
 
-	previousRS := ownedRS[1]
+	previousRS := ownedRS[previousRevisionIndex]
 	deployment.Spec.Template = previousRS.Spec.Template
 
 	_, err = c.UpdateDeployment(ctx, deployment)

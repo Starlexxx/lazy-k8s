@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -41,16 +40,7 @@ func (p *JobsPanel) Init() tea.Cmd {
 func (p *JobsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		}
+		p.handleNavigation(msg, len(p.filtered))
 
 	case jobsLoadedMsg:
 		p.jobs = msg.jobs
@@ -68,82 +58,32 @@ func (p *JobsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *JobsPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		job := p.filtered[i]
-		line := p.renderJobLine(job, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderJobLine, nil)
 }
 
-func (p *JobsPanel) renderJobLine(job batchv1.Job, selected bool) string {
-	status := p.getJobStatus(&job)
+func (p *JobsPanel) renderJobLine(job *batchv1.Job, line string) string {
+	const statusAndAgeReserve = 28
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	status := p.getJobStatus(job)
 
-	if p.width > 80 {
-		reserved := 28
-		if p.width > 120 && p.allNs {
-			reserved += 16
-		}
+	if p.wide() {
+		nameW := p.namespacedNameWidth(statusAndAgeReserve)
 
-		nameW := max(p.width-reserved, 10)
-
-		line += utils.PadRight(
-			utils.Truncate(job.Name, nameW), nameW,
-		)
+		line += cell(job.Name, nameW)
 
 		statusStyle := p.styles.GetStatusStyle(status)
-		line += " " + statusStyle.Render(
-			utils.PadRight(utils.Truncate(status, 10), 10),
-		)
+		line += columnGap + statusStyle.Render(cell(status, statusWidth))
 
 		age := utils.FormatAgeFromMeta(job.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
-
-		if p.width > 120 && p.allNs {
-			line += " " + utils.Truncate(job.Namespace, 15)
-		}
+		line += columnGap + utils.PadRight(age, ageWidth)
+		line += p.namespaceColumn(job.Namespace)
 	} else {
-		name := utils.Truncate(job.Name, p.width-15)
-		line += name
-		line = utils.PadRight(line, p.width-12)
+		line = p.compactName(line, job.Name, compactStatusReserve)
 		statusStyle := p.styles.GetStatusStyle(status)
-		line += " " + statusStyle.Render(utils.Truncate(status, 10))
+		line += columnGap + statusStyle.Render(utils.Truncate(status, statusWidth))
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *JobsPanel) getJobStatus(job *batchv1.Job) string {
@@ -331,9 +271,7 @@ func (p *JobsPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *JobsPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.jobs, p.filter, func(j batchv1.Job) string { return j.Name }, &p.cursor,
-	)
+	p.filtered = filterByName(p.jobs, p.filter, (*batchv1.Job).GetName, &p.cursor)
 }
 
 func (p *JobsPanel) SetFilter(query string) {

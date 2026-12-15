@@ -4,17 +4,26 @@ import (
 	"strings"
 )
 
-// Truncate appends "..." if s exceeds maxLen. If maxLen <= 3, hard-cuts without ellipsis.
 func Truncate(s string, maxLen int) string {
+	return TruncateWithSuffix(s, maxLen, "...")
+}
+
+// TruncateWithSuffix limits text to maxLen bytes, omitting the suffix if it
+// would leave no room for text. Non-positive limits return an empty string.
+func TruncateWithSuffix(s string, maxLen int, suffix string) string {
+	if maxLen <= 0 {
+		return ""
+	}
+
 	if len(s) <= maxLen {
 		return s
 	}
 
-	if maxLen <= 3 {
+	if maxLen <= len(suffix) {
 		return s[:maxLen]
 	}
 
-	return s[:maxLen-3] + "..."
+	return s[:maxLen-len(suffix)] + suffix
 }
 
 func PadRight(s string, length int) string {

@@ -15,7 +15,7 @@ func TestNodesPanel_ViewNarrow(t *testing.T) {
 	node := testNode()
 	panel.nodes = []corev1.Node{node}
 	panel.filtered = panel.nodes
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -42,7 +42,7 @@ func TestNodesPanel_ViewWide(t *testing.T) {
 	node := testNode()
 	panel.nodes = []corev1.Node{node}
 	panel.filtered = panel.nodes
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -67,7 +67,7 @@ func TestNodesPanel_RenderNodeHeader(t *testing.T) {
 	client := createTestK8sClient()
 	styles := createTestStyles()
 	panel := NewNodesPanel(client, styles)
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 
 	header := panel.renderNodeHeader()
 
@@ -90,7 +90,7 @@ func TestNodesPanel_NodeNameWidth(t *testing.T) {
 	client := createTestK8sClient()
 	styles := createTestStyles()
 	panel := NewNodesPanel(client, styles)
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 
 	nameW := panel.nodeNameWidth(false)
 	if nameW <= 0 {
@@ -110,7 +110,7 @@ func TestNodesPanel_ViewEmpty(t *testing.T) {
 	client := createTestK8sClient()
 	styles := createTestStyles()
 	panel := NewNodesPanel(client, styles)
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()

@@ -22,6 +22,7 @@ import (
 	"github.com/Starlexxx/lazy-k8s/internal/ui/components"
 	"github.com/Starlexxx/lazy-k8s/internal/ui/panels"
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
+	"github.com/Starlexxx/lazy-k8s/internal/utils"
 )
 
 var (
@@ -49,10 +50,14 @@ const (
 	ViewHistory
 )
 
-// borderLines is the number of lines used by panel borders (top + bottom).
-const borderLines = 2
-
-const metricsRefreshInterval = 10 * time.Second
+const (
+	metricsRefreshInterval = 10 * time.Second
+	headerRows             = 1
+	statusBarRows          = 1
+	searchBarRows          = 2
+	sidebarWidthDivisor    = 4
+	panelGap               = 1
+)
 
 type metricsTickMsg time.Time
 
@@ -431,25 +436,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 			return m, tea.Batch(cmds...)
 
-		case key.Matches(msg, m.keys.Panel1):
-			m.selectPanel(0)
-		case key.Matches(msg, m.keys.Panel2):
-			m.selectPanel(1)
-		case key.Matches(msg, m.keys.Panel3):
-			m.selectPanel(2)
-		case key.Matches(msg, m.keys.Panel4):
-			m.selectPanel(3)
-		case key.Matches(msg, m.keys.Panel5):
-			m.selectPanel(4)
-		case key.Matches(msg, m.keys.Panel6):
-			m.selectPanel(5)
-		case key.Matches(msg, m.keys.Panel7):
-			m.selectPanel(6)
-		case key.Matches(msg, m.keys.Panel8):
-			m.selectPanel(7)
-		case key.Matches(msg, m.keys.Panel9):
-			m.selectPanel(8)
-
 		case key.Matches(msg, m.keys.Yaml):
 			return m.showYaml()
 
@@ -472,6 +458,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.editResource()
 
 		default:
+			for i, binding := range m.keys.Panels {
+				if key.Matches(msg, binding) {
+					m.selectPanel(i)
+
+					return m, nil
+				}
+			}
+
 			if len(m.panels) > m.activePanelIdx {
 				panel, cmd := m.panels[m.activePanelIdx].Update(msg)
 				m.panels[m.activePanelIdx] = panel
@@ -523,21 +517,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case metricsTickMsg:
 		return m, tea.Batch(m.metricsTickCmd(), m.fetchMetrics())
-
-	case metricsLoadedMsg:
-		var cmds []tea.Cmd
-
-		for _, panel := range m.panels {
-			if panel.Title() == "Pods" {
-				_, cmd := panel.Update(panels.PodMetricsMsg{Metrics: msg.podMetrics})
-				cmds = append(cmds, cmd)
-			} else if panel.Title() == "Nodes" {
-				_, cmd := panel.Update(panels.NodeMetricsMsg{Metrics: msg.nodeMetrics})
-				cmds = append(cmds, cmd)
-			}
-		}
-
-		return m, tea.Batch(cmds...)
 
 	case components.InputSubmitMsg:
 		m.viewMode = ViewNormal
@@ -781,24 +760,20 @@ func (m *Model) View() string {
 }
 
 func (m *Model) renderNormalView() string {
-	headerHeight := 1
-	statusBarHeight := 1
-
 	m.header.SetContext(m.k8sClient.CurrentContext())
 	m.header.SetNamespace(m.k8sClient.CurrentNamespace())
 	header := m.header.View(m.width)
 
 	statusBar := m.statusBar.View(m.width)
 
-	// Reserve space for header, status bar, and panel borders
-	panelHeight := max(m.height-headerHeight-statusBarHeight, 3)
+	minPanelRows := m.styles.Panel.GetVerticalFrameSize() + 1
+	panelHeight := max(m.height-headerRows-statusBarRows, minPanelRows)
 
-	// Search bar if active (takes 1 line + newline = 2 lines total)
 	var searchView string
 
 	if m.searchActive {
 		searchView = m.search.View(m.width)
-		panelHeight -= 2
+		panelHeight -= searchBarRows
 	}
 
 	panelsView := m.renderPanels(m.width, panelHeight)
@@ -824,6 +799,8 @@ func (m *Model) renderPanels(width, height int) string {
 		return "No panels configured"
 	}
 
+	borderLines := m.styles.Panel.GetVerticalFrameSize()
+
 	if m.zoomed {
 		panelHeight := max(height-borderLines, 1)
 		activePanel := m.panels[m.activePanelIdx]
@@ -833,8 +810,8 @@ func (m *Model) renderPanels(width, height int) string {
 		return activePanel.View()
 	}
 
-	leftPanelWidth := width / 4
-	rightPanelWidth := width - leftPanelWidth - 1
+	leftPanelWidth := width / sidebarWidthDivisor
+	rightPanelWidth := width - leftPanelWidth - panelGap
 
 	numPanels := len(m.panels)
 	borderOverhead := numPanels * borderLines
@@ -873,11 +850,18 @@ func (m *Model) renderDetailView(width, height int) string {
 	return style.Render(detail)
 }
 
-// maxSwitchItems is the maximum number of items shown in the
-// context/namespace/container selector to keep the modal compact.
-const maxSwitchItems = 20
-
 func (m *Model) renderSwitchView() string {
+	const (
+		minSwitchWidth      = 50
+		modalWidthDivisor   = 2
+		cursorCenterDivisor = 2
+		minSwitchItems      = 3
+		maxSwitchItems      = 20
+		titleAndFilterRows  = 4
+		scrollHintRows      = 2
+		footerRows          = 2
+	)
+
 	var title string
 
 	switch m.viewMode {
@@ -912,25 +896,17 @@ func (m *Model) renderSwitchView() string {
 
 	b.WriteString("\n\n")
 
-	// Cap visible items to keep modal compact
-	maxVisible := maxSwitchItems
-	screenMax := m.height - 12
-
-	if screenMax < maxVisible {
-		maxVisible = screenMax
-	}
-
-	if maxVisible < 3 {
-		maxVisible = 3
-	}
+	availableRows := m.height - m.styles.Modal.GetVerticalFrameSize() -
+		titleAndFilterRows - scrollHintRows - footerRows
+	maxVisible := max(min(availableRows, maxSwitchItems), minSwitchItems)
 
 	// Calculate scroll window to keep selected item visible
 	startIdx := 0
 	endIdx := len(items)
 
 	if len(items) > maxVisible {
-		halfVisible := maxVisible / 2
-		startIdx = max(selectedIdx-halfVisible, 0)
+		cursorRow := maxVisible / cursorCenterDivisor
+		startIdx = max(selectedIdx-cursorRow, 0)
 
 		endIdx = startIdx + maxVisible
 		if endIdx > len(items) {
@@ -968,8 +944,7 @@ func (m *Model) renderSwitchView() string {
 	b.WriteString("\n")
 	b.WriteString(m.styles.Muted.Render("↑/↓ navigate • enter select • esc cancel"))
 
-	// Use wider modal to fit long names
-	modalWidth := max(m.width/2, 50)
+	modalWidth := max(m.width/modalWidthDivisor, minSwitchWidth)
 
 	content := m.styles.Modal.Width(modalWidth).Render(b.String())
 
@@ -989,15 +964,17 @@ func (m *Model) updatePanelSizes() {
 		return
 	}
 
+	contentRows := m.height - headerRows - statusBarRows - m.styles.Panel.GetVerticalFrameSize()
+
 	if m.zoomed {
-		panelHeight := max(m.height-borderLines-2, 1)
+		panelHeight := max(contentRows, 1)
 		m.panels[m.activePanelIdx].SetSize(m.width, panelHeight)
 
 		return
 	}
 
-	leftPanelWidth := m.width / 4
-	panelHeight := (m.height - 4) / len(m.panels)
+	leftPanelWidth := m.width / sidebarWidthDivisor
+	panelHeight := contentRows / len(m.panels)
 
 	for _, panel := range m.panels {
 		panel.SetSize(leftPanelWidth, panelHeight)
@@ -1456,6 +1433,8 @@ func (m *Model) rollbackDeployment(namespace, name string) tea.Cmd {
 }
 
 func (m *Model) loadRevisionDiff(namespace, name string) tea.Cmd {
+	const requiredRevisions = 2
+
 	return func() tea.Msg {
 		ctx := context.Background()
 
@@ -1466,11 +1445,11 @@ func (m *Model) loadRevisionDiff(namespace, name string) tea.Cmd {
 			}
 		}
 
-		if len(revisions) < 2 {
+		if len(revisions) < requiredRevisions {
 			return panels.StatusMsg{
 				Message: fmt.Sprintf(
-					"%s has fewer than 2 revisions — nothing to diff",
-					name,
+					"%s has fewer than %d revisions — nothing to diff",
+					name, requiredRevisions,
 				),
 			}
 		}
@@ -2234,30 +2213,28 @@ func (m *Model) metricsTickCmd() tea.Cmd {
 }
 
 func (m *Model) fetchMetrics() tea.Cmd {
-	if m.metricsClient == nil {
+	client := m.metricsClient
+	if client == nil {
 		return nil
 	}
+
+	allNamespaces := m.showAllNs
+	namespace := m.k8sClient.CurrentNamespace()
 
 	return func() tea.Msg {
 		ctx := context.Background()
 
-		var podMetrics map[string]panels.PodMetrics
+		var metrics panels.MetricsMsg
 
-		if m.showAllNs {
-			k8sMetrics, _ := m.metricsClient.GetAllPodMetrics(ctx)
-			podMetrics = convertPodMetrics(k8sMetrics)
+		if allNamespaces {
+			metrics.Pods, _ = client.GetAllPodMetrics(ctx)
 		} else {
-			k8sMetrics, _ := m.metricsClient.GetPodMetrics(ctx, m.k8sClient.CurrentNamespace())
-			podMetrics = convertPodMetrics(k8sMetrics)
+			metrics.Pods, _ = client.GetPodMetrics(ctx, namespace)
 		}
 
-		k8sNodeMetrics, _ := m.metricsClient.GetNodeMetrics(ctx)
-		nodeMetrics := convertNodeMetrics(k8sNodeMetrics)
+		metrics.Nodes, _ = client.GetNodeMetrics(ctx)
 
-		return metricsLoadedMsg{
-			podMetrics:  podMetrics,
-			nodeMetrics: nodeMetrics,
-		}
+		return metrics
 	}
 }
 
@@ -2265,38 +2242,6 @@ type diffLoadedMsg struct {
 	title   string
 	oldYAML string
 	newYAML string
-}
-
-type metricsLoadedMsg struct {
-	podMetrics  map[string]panels.PodMetrics
-	nodeMetrics map[string]panels.NodeMetrics
-}
-
-func convertPodMetrics(k8sMetrics map[string]k8s.PodMetrics) map[string]panels.PodMetrics {
-	result := make(map[string]panels.PodMetrics, len(k8sMetrics))
-	for key, m := range k8sMetrics {
-		result[key] = panels.PodMetrics{
-			Name:      m.Name,
-			Namespace: m.Namespace,
-			CPU:       m.CPU,
-			Memory:    m.Memory,
-		}
-	}
-
-	return result
-}
-
-func convertNodeMetrics(k8sMetrics map[string]k8s.NodeMetrics) map[string]panels.NodeMetrics {
-	result := make(map[string]panels.NodeMetrics, len(k8sMetrics))
-	for key, m := range k8sMetrics {
-		result[key] = panels.NodeMetrics{
-			Name:   m.Name,
-			CPU:    m.CPU,
-			Memory: m.Memory,
-		}
-	}
-
-	return result
 }
 
 // handleGlobalSearch processes key events while the global search modal is open.
@@ -2363,13 +2308,20 @@ func (m *Model) navigateToSearchResult() {
 }
 
 func (m *Model) renderGlobalSearchView() string {
-	// Compute modal dimensions first so all internal widths are relative to it.
-	// Modal border/padding consumes ~6 columns.
-	const modalPadding = 6
+	const (
+		modalWidthParts  = 3
+		screenWidthParts = 4
+		minModalWidth    = 30
+		minResultRows    = 3
+		searchHeaderRows = 3 // title, input, separator
+		scrollbarRows    = 2 // gap, indicator
+	)
 
-	modalWidth := max(min(m.width*3/4, m.width-2), 30)
+	preferredWidth := m.width * modalWidthParts / screenWidthParts
+	availableWidth := m.width - m.styles.Modal.GetHorizontalBorderSize()
+	modalWidth := max(min(preferredWidth, availableWidth), minModalWidth)
 
-	innerWidth := max(modalWidth-modalPadding, 20)
+	innerWidth := max(modalWidth-m.styles.Modal.GetHorizontalFrameSize(), 1)
 
 	var b strings.Builder
 
@@ -2390,16 +2342,11 @@ func (m *Model) renderGlobalSearchView() string {
 	))
 	b.WriteString("\n")
 
-	sepWidth := max(innerWidth, 1)
-
-	b.WriteString(strings.Repeat("─", sepWidth))
+	b.WriteString(strings.Repeat("─", innerWidth))
 	b.WriteString("\n")
 
-	// Compute visible area
-	modalHeight := m.height - 2
-	headerLines := 3 // title + input + separator
-	footerLines := 2 // scrollbar + border
-	visibleHeight := max(modalHeight-headerLines-footerLines, 3)
+	modalHeight := m.height - m.styles.Modal.GetVerticalBorderSize()
+	visibleHeight := max(modalHeight-searchHeaderRows-scrollbarRows, minResultRows)
 
 	m.globalSearch.SetVisibleHeight(visibleHeight)
 	cursorIdx := m.globalSearch.Cursor()
@@ -2466,18 +2413,25 @@ func (m *Model) renderGlobalSearchView() string {
 
 	endLine := min(startLine+visibleHeight, len(lines))
 
-	// Column widths adapt to available space.
-	// Layout: "> name  namespace  status"
-	nsW := 12
-	statusW := 10
+	const (
+		wideResultsWidth = 60
+		namespaceWidth   = 12
+		statusWidth      = 10
+		minColumnWidth   = 8
+		columnGap        = "  "
+		selectedPrefix   = "> "
+		unselectedPrefix = "  "
+		shortEllipsis    = ".."
+	)
 
-	if innerWidth < 60 {
-		nsW = 8
-		statusW = 8
+	nsW, statusW := namespaceWidth, statusWidth
+
+	if innerWidth < wideResultsWidth {
+		nsW, statusW = minColumnWidth, minColumnWidth
 	}
 
-	// prefix(2) + name + gap(2) + ns + gap(2) + status
-	maxNameW := max(innerWidth-2-2-nsW-2-statusW, 8)
+	fixedWidth := len(selectedPrefix) + len(columnGap) + nsW + len(columnGap) + statusW
+	maxNameW := max(innerWidth-fixedWidth, minColumnWidth)
 
 	for li := startLine; li < endLine; li++ {
 		line := lines[li]
@@ -2492,30 +2446,18 @@ func (m *Model) renderGlobalSearchView() string {
 		r := m.globalSearchResults[line.resultID]
 		isSelected := line.resultID == cursorIdx
 
-		var prefix string
+		prefix := unselectedPrefix
+
 		if isSelected {
-			prefix = "> "
-		} else {
-			prefix = "  "
+			prefix = selectedPrefix
 		}
 
-		name := r.Name
-		if len(name) > maxNameW {
-			name = name[:maxNameW-3] + "..."
-		}
-
-		ns := r.Namespace
-		if len(ns) > nsW {
-			ns = ns[:nsW-2] + ".."
-		}
-
-		status := r.Status
-		if len(status) > statusW {
-			status = status[:statusW-2] + ".."
-		}
+		name := utils.Truncate(r.Name, maxNameW)
+		ns := utils.TruncateWithSuffix(r.Namespace, nsW, shortEllipsis)
+		status := utils.TruncateWithSuffix(r.Status, statusW, shortEllipsis)
 
 		entry := prefix + fmt.Sprintf(
-			"%-*s  %-*s  %s",
+			"%-*s"+columnGap+"%-*s"+columnGap+"%s",
 			maxNameW, name, nsW, ns, status,
 		)
 
@@ -2535,7 +2477,12 @@ func (m *Model) renderGlobalSearchView() string {
 
 	// Scrollbar
 	if len(lines) > visibleHeight {
-		barWidth := max(innerWidth-4, 3)
+		const (
+			scrollbarPadding  = 4
+			minScrollbarWidth = 3
+		)
+
+		barWidth := max(innerWidth-scrollbarPadding, minScrollbarWidth)
 
 		scrollPos := float64(startLine) / float64(
 			len(lines)-visibleHeight,

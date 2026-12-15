@@ -7,6 +7,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+const (
+	day         = 24 * time.Hour
+	daysPerYear = 365
+)
+
 // FormatAge returns a compact age like "2d", "3h", or "45m" relative to now.
 func FormatAge(t time.Time) string {
 	if t.IsZero() {
@@ -30,15 +35,15 @@ func FormatDuration(d time.Duration) string {
 		return "0s"
 	}
 
-	days := int(d.Hours() / 24)
-	hours := int(d.Hours()) % 24
-	minutes := int(d.Minutes()) % 60
-	seconds := int(d.Seconds()) % 60
+	days := int(d / day)
+	hours := int(d % day / time.Hour)
+	minutes := int(d % time.Hour / time.Minute)
+	seconds := int(d % time.Minute / time.Second)
 
-	if days > 365 {
-		years := days / 365
+	if days > daysPerYear {
+		years := days / daysPerYear
 
-		remainingDays := days % 365
+		remainingDays := days % daysPerYear
 		if remainingDays > 0 {
 			return fmt.Sprintf("%dy%dd", years, remainingDays)
 		}
@@ -78,5 +83,5 @@ func FormatTimestampFromMeta(t metav1.Time) string {
 		return "N/A"
 	}
 
-	return t.Format("2006-01-02 15:04:05")
+	return t.Format(time.DateTime)
 }

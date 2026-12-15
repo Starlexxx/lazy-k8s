@@ -1,6 +1,7 @@
 package components
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -129,7 +130,7 @@ func TestHistoryViewer_ViewEmpty(t *testing.T) {
 	store := NewHistoryStore()
 	viewer := NewHistoryViewer(styles, store)
 
-	output := viewer.View(80, 24)
+	output := viewer.View(testTerminalWidth, testTerminalHeight)
 
 	if !strings.Contains(output, "Operations History") {
 		t.Error("expected title in output")
@@ -155,7 +156,7 @@ func TestHistoryViewer_ViewWithRecords(t *testing.T) {
 	})
 
 	viewer := NewHistoryViewer(styles, store)
-	output := viewer.View(100, 24)
+	output := viewer.View(testWideWidth, testTerminalHeight)
 
 	if !strings.Contains(output, "12:30:00") {
 		t.Error("expected timestamp in output")
@@ -191,7 +192,7 @@ func TestHistoryViewer_ViewUndoneRecord(t *testing.T) {
 	store.MarkUndone(id)
 
 	viewer := NewHistoryViewer(styles, store)
-	output := viewer.View(100, 24)
+	output := viewer.View(testWideWidth, testTerminalHeight)
 
 	if !strings.Contains(output, "[undone]") {
 		t.Error("expected [undone] tag for undone record")
@@ -239,10 +240,10 @@ func TestHistoryViewer_PageNavigation(t *testing.T) {
 	store := NewHistoryStore()
 
 	// Add enough records to require scrolling
-	for i := range 50 {
+	for i := range testScrollHeight + 1 {
 		store.Add(OperationRecord{
 			Type:      OpDeleteResource,
-			Resource:  string(rune('a' + (i % 26))),
+			Resource:  strconv.Itoa(i),
 			Namespace: "default",
 			Timestamp: time.Now(),
 		})
@@ -251,7 +252,7 @@ func TestHistoryViewer_PageNavigation(t *testing.T) {
 	viewer := NewHistoryViewer(styles, store)
 
 	// Must render once to set height so visibleHeight() works
-	viewer.View(100, 20)
+	viewer.View(testWideWidth, testScrollHeight)
 
 	// ctrl+d for page down (matching the handler in history_viewer.go)
 	viewer, _ = viewer.Update(
@@ -281,17 +282,17 @@ func TestHistoryViewer_ScrollbarRendered(t *testing.T) {
 	store := NewHistoryStore()
 
 	// Add many records to trigger scrollbar
-	for i := range 50 {
+	for i := range testScrollHeight + 1 {
 		store.Add(OperationRecord{
 			Type:      OpDeleteResource,
-			Resource:  string(rune('a' + (i % 26))),
+			Resource:  strconv.Itoa(i),
 			Namespace: "default",
 			Timestamp: time.Now(),
 		})
 	}
 
 	viewer := NewHistoryViewer(styles, store)
-	output := viewer.View(100, 20)
+	output := viewer.View(testWideWidth, testScrollHeight)
 
 	// Scrollbar uses "█" indicator
 	if !strings.Contains(output, "█") {
@@ -364,7 +365,7 @@ func TestHistoryViewer_RenderNonUndoableRecord(t *testing.T) {
 	})
 
 	viewer := NewHistoryViewer(styles, store)
-	output := viewer.View(100, 24)
+	output := viewer.View(testWideWidth, testTerminalHeight)
 
 	if !strings.Contains(output, "Restart Deployment") {
 		t.Error("expected operation label in output")
@@ -393,7 +394,7 @@ func TestHistoryViewer_LineTruncation(t *testing.T) {
 	viewer := NewHistoryViewer(styles, store)
 
 	// Render at narrow width to trigger truncation
-	output := viewer.View(50, 24)
+	output := viewer.View(testCompactWidth, testTerminalHeight)
 	if !strings.Contains(output, "...") {
 		t.Error("expected truncated line with '...'")
 	}

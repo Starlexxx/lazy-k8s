@@ -41,15 +41,7 @@ func (p *DaemonSetsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("r"))):
+		case key.Matches(msg, panelKeys.Restart):
 			if p.cursor >= len(p.filtered) {
 				return p, nil
 			}
@@ -62,6 +54,8 @@ func (p *DaemonSetsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					Namespace:     ds.Namespace,
 				}
 			}
+		default:
+			p.handleNavigation(msg, len(p.filtered))
 		}
 
 	case daemonSetsLoadedMsg:
@@ -80,82 +74,32 @@ func (p *DaemonSetsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *DaemonSetsPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		ds := p.filtered[i]
-		line := p.renderDaemonSetLine(ds, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderDaemonSetLine, nil)
 }
 
-func (p *DaemonSetsPanel) renderDaemonSetLine(ds appsv1.DaemonSet, selected bool) string {
-	ready := k8s.GetDaemonSetReadyCount(&ds)
+func (p *DaemonSetsPanel) renderDaemonSetLine(ds *appsv1.DaemonSet, line string) string {
+	ready := k8s.GetDaemonSetReadyCount(ds)
 
 	readyStyle := p.styles.StatusRunning
 	if ds.Status.NumberReady < ds.Status.DesiredNumberScheduled {
 		readyStyle = p.styles.StatusPending
 	}
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	if p.wide() {
+		nameW := p.namespacedNameWidth(readyAndAgeReserve)
 
-	if p.width > 80 {
-		reserved := 22
-		if p.width > 120 && p.allNs {
-			reserved += 16
-		}
-
-		nameW := max(p.width-reserved, 10)
-
-		line += utils.PadRight(
-			utils.Truncate(ds.Name, nameW), nameW,
-		)
-		line += " " + readyStyle.Render(utils.PadRight(ready, 7))
+		line += cell(ds.Name, nameW)
+		line += columnGap + readyStyle.Render(utils.PadRight(ready, readyCountWidth))
 
 		age := utils.FormatAgeFromMeta(ds.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
-
-		if p.width > 120 && p.allNs {
-			line += " " + utils.Truncate(ds.Namespace, 15)
-		}
+		line += columnGap + utils.PadRight(age, ageWidth)
+		line += p.namespaceColumn(ds.Namespace)
 	} else {
-		name := utils.Truncate(ds.Name, p.width-15)
-		line += name
-		line = utils.PadRight(line, p.width-10)
-		line += " " + readyStyle.Render(ready)
+		line = p.compactName(line, ds.Name, compactReadyReserve)
+		line += columnGap + readyStyle.Render(ready)
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *DaemonSetsPanel) DetailView(width, height int) string {
@@ -359,9 +303,7 @@ func (p *DaemonSetsPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *DaemonSetsPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.daemonsets, p.filter, func(d appsv1.DaemonSet) string { return d.Name }, &p.cursor,
-	)
+	p.filtered = filterByName(p.daemonsets, p.filter, (*appsv1.DaemonSet).GetName, &p.cursor)
 }
 
 func (p *DaemonSetsPanel) SetFilter(query string) {

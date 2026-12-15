@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	corev1 "k8s.io/api/core/v1"
 
@@ -40,16 +39,7 @@ func (p *ConfigMapsPanel) Init() tea.Cmd {
 func (p *ConfigMapsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		}
+		p.handleNavigation(msg, len(p.filtered))
 
 	case configmapsLoadedMsg:
 		p.configmaps = msg.configmaps
@@ -67,77 +57,35 @@ func (p *ConfigMapsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *ConfigMapsPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		cm := p.filtered[i]
-		line := p.renderConfigMapLine(cm, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderConfigMapLine, nil)
 }
 
-func (p *ConfigMapsPanel) renderConfigMapLine(cm corev1.ConfigMap, selected bool) string {
+func (p *ConfigMapsPanel) renderConfigMapLine(cm *corev1.ConfigMap, line string) string {
+	const (
+		keyCountAndAgeReserve  = 22
+		keyCountWidth          = 5
+		compactKeyCountReserve = keyCountWidth + len(columnGap)
+		compactNameReserve     = 10
+	)
+
 	dataCount := fmt.Sprintf("%d", len(cm.Data))
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	if p.wide() {
+		nameW := p.namespacedNameWidth(keyCountAndAgeReserve)
 
-	if p.width > 80 {
-		reserved := 22
-		if p.width > 120 && p.allNs {
-			reserved += 16
-		}
-
-		nameW := max(p.width-reserved, 10)
-
-		line += utils.PadRight(
-			utils.Truncate(cm.Name, nameW), nameW,
-		)
-		line += " " + utils.PadRight(dataCount, 5)
+		line += cell(cm.Name, nameW)
+		line += columnGap + utils.PadRight(dataCount, keyCountWidth)
 
 		age := utils.FormatAgeFromMeta(cm.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
-
-		if p.width > 120 && p.allNs {
-			line += " " + utils.Truncate(cm.Namespace, 15)
-		}
+		line += columnGap + utils.PadRight(age, ageWidth)
+		line += p.namespaceColumn(cm.Namespace)
 	} else {
-		name := utils.Truncate(cm.Name, p.width-10)
-		line += name
-		line = utils.PadRight(line, p.width-6)
-		line += " " + dataCount
+		line += utils.Truncate(cm.Name, p.width-compactNameReserve)
+		line = utils.PadRight(line, p.width-compactKeyCountReserve)
+		line += columnGap + dataCount
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *ConfigMapsPanel) DetailView(width, height int) string {
@@ -166,12 +114,14 @@ func (p *ConfigMapsPanel) DetailView(width, height int) string {
 	}
 
 	if len(cm.Data) > 0 {
+		const previewWidth = 50
+
 		b.WriteString("\n")
 		b.WriteString(p.styles.DetailTitle.Render("Data:"))
 		b.WriteString("\n")
 
 		for k, v := range cm.Data {
-			preview := utils.Truncate(strings.ReplaceAll(v, "\n", "\\n"), 50)
+			preview := utils.Truncate(strings.ReplaceAll(v, "\n", "\\n"), previewWidth)
 			b.WriteString(fmt.Sprintf("  %s: %s\n", k, preview))
 		}
 	}
@@ -283,9 +233,7 @@ func (p *ConfigMapsPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *ConfigMapsPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.configmaps, p.filter, func(cm corev1.ConfigMap) string { return cm.Name }, &p.cursor,
-	)
+	p.filtered = filterByName(p.configmaps, p.filter, (*corev1.ConfigMap).GetName, &p.cursor)
 }
 
 func (p *ConfigMapsPanel) SetFilter(query string) {

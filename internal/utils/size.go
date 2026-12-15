@@ -5,11 +5,12 @@ import (
 )
 
 const (
-	KB = 1024
-	MB = KB * 1024
-	GB = MB * 1024
-	TB = GB * 1024
-	PB = TB * 1024
+	binaryUnitScale = 1024
+	KB              = binaryUnitScale
+	MB              = KB * binaryUnitScale
+	GB              = MB * binaryUnitScale
+	TB              = GB * binaryUnitScale
+	PB              = TB * binaryUnitScale
 )
 
 func FormatBytesShort(bytes int64) string {
@@ -32,8 +33,10 @@ func FormatBytesShort(bytes int64) string {
 // FormatCPU converts millicores: values >= 1000m display as cores
 // (e.g., "1.5"), otherwise as millicores (e.g., "100m").
 func FormatCPU(millicores int64) string {
-	if millicores >= 1000 {
-		cores := float64(millicores) / 1000
+	const millicoresPerCore = 1000
+
+	if millicores >= millicoresPerCore {
+		cores := float64(millicores) / millicoresPerCore
 		if cores == float64(int64(cores)) {
 			return fmt.Sprintf("%d", int64(cores))
 		}

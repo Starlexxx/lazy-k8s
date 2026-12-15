@@ -10,8 +10,17 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/Starlexxx/lazy-k8s/internal/config"
 	"github.com/Starlexxx/lazy-k8s/internal/k8s"
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
+	"github.com/Starlexxx/lazy-k8s/internal/utils"
+)
+
+const (
+	logBufferLimit         = 10_000
+	logTickInterval        = 100 * time.Millisecond
+	logFooterMinWidth      = 41
+	logFooterReservedWidth = 30
 )
 
 type LogLineMsg struct {
@@ -42,21 +51,12 @@ type LogViewer struct {
 }
 
 func NewLogViewer(styles *theme.Styles) *LogViewer {
-	ti := textinput.New()
-	ti.Placeholder = "search..."
-	ti.CharLimit = 100
-	ti.Width = 30
-	ti.Prompt = "/ "
-	ti.PromptStyle = lipgloss.NewStyle().Foreground(styles.Primary)
-	ti.TextStyle = lipgloss.NewStyle().Foreground(styles.Text)
-	ti.PlaceholderStyle = lipgloss.NewStyle().Foreground(styles.MutedColor)
-
 	return &LogViewer{
 		styles:      styles,
 		lines:       make([]string, 0),
 		follow:      true,
-		maxLines:    10000,
-		searchInput: ti,
+		maxLines:    logBufferLimit,
+		searchInput: newViewerSearch(styles),
 		matchLines:  make([]int, 0),
 	}
 }
@@ -76,7 +76,7 @@ func (l *LogViewer) Start(client *k8s.Client, namespace, pod, container string) 
 		logChan, err := client.StreamPodLogs(ctx, namespace, pod, k8s.LogOptions{
 			Container: container,
 			Follow:    true,
-			TailLines: 100,
+			TailLines: config.DefaultLogLines,
 		})
 		if err != nil {
 			return LogLineMsg{Error: err}
@@ -94,7 +94,7 @@ func (l *LogViewer) Start(client *k8s.Client, namespace, pod, container string) 
 		// Initial load - get snapshot
 		logs, err := client.GetPodLogSnapshot(ctx, namespace, pod, k8s.LogOptions{
 			Container: container,
-			TailLines: 100,
+			TailLines: config.DefaultLogLines,
 		})
 		if err != nil {
 			return LogLineMsg{Error: err}
@@ -144,7 +144,7 @@ func (l *LogViewer) StartMulti(
 			" (" + podCountLabel(len(names)) + ")"
 
 		logs, err := client.GetPodsLogSnapshot(ctx, namespace, names, k8s.LogOptions{
-			TailLines: 100,
+			TailLines: config.DefaultLogLines,
 		})
 		if err != nil {
 			return LogLineMsg{Error: err}
@@ -167,6 +167,10 @@ func (l *LogViewer) Stop() {
 		l.cancel()
 		l.cancel = nil
 	}
+}
+
+func (l *LogViewer) maxOffset() int {
+	return max(len(l.lines)-viewerBodyRows(l.styles.Modal, l.height), 0)
 }
 
 func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
@@ -230,7 +234,7 @@ func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
 				l.follow = false
 			}
 		case "down", "j":
-			maxOffset := max(len(l.lines)-l.height+6, 0)
+			maxOffset := l.maxOffset()
 
 			if l.offset < maxOffset {
 				l.offset++
@@ -243,28 +247,24 @@ func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
 			l.offset = 0
 			l.follow = false
 		case "G":
-			maxOffset := max(len(l.lines)-l.height+6, 0)
-
-			l.offset = maxOffset
+			l.offset = l.maxOffset()
 			l.follow = true
 		case "f":
 			l.follow = !l.follow
 			if l.follow {
-				maxOffset := max(len(l.lines)-l.height+6, 0)
-
-				l.offset = maxOffset
+				l.offset = l.maxOffset()
 			}
 		case "pgup", "ctrl+u":
-			l.offset -= l.height / 2
+			l.offset -= pageStep(l.height)
 			if l.offset < 0 {
 				l.offset = 0
 			}
 
 			l.follow = false
 		case "pgdown", "ctrl+d":
-			maxOffset := max(len(l.lines)-l.height+6, 0)
+			maxOffset := l.maxOffset()
 
-			l.offset += l.height / 2
+			l.offset += pageStep(l.height)
 			if l.offset > maxOffset {
 				l.offset = maxOffset
 			}
@@ -286,9 +286,7 @@ func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
 			}
 
 			if l.follow {
-				maxOffset := max(len(l.lines)-l.height+6, 0)
-
-				l.offset = maxOffset
+				l.offset = l.maxOffset()
 			}
 		}
 
@@ -299,9 +297,7 @@ func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
 }
 
 func (l *LogViewer) tickCmd() tea.Cmd {
-	return tea.Tick(100*time.Millisecond, func(t time.Time) tea.Msg {
-		// This just keeps the UI responsive
-		// Real log streaming would happen in goroutine
+	return tea.Tick(logTickInterval, func(time.Time) tea.Msg {
 		return nil
 	})
 }
@@ -333,6 +329,7 @@ func (l *LogViewer) isCurrentMatch(lineIdx int) bool {
 func (l *LogViewer) View(width, height int) string {
 	l.width = width
 	l.height = height
+	layout := layoutViewer(l.styles.Modal, width, height)
 
 	var b strings.Builder
 
@@ -360,41 +357,27 @@ func (l *LogViewer) View(width, height int) string {
 	b.WriteString("\n")
 
 	if l.searchActive {
-		l.searchInput.Width = width - 10
+		l.searchInput.Width = layout.controlWidth
 		b.WriteString(l.searchInput.View())
 		b.WriteString("\n")
 	} else if l.searchQuery != "" && len(l.matchLines) > 0 {
-		matchInfo := lipgloss.NewStyle().Foreground(l.styles.Primary).Render(
-			" [" + l.searchQuery + "] " +
-				string(rune('0'+l.matchIndex+1)) + "/" +
-				string(rune('0'+len(l.matchLines))) + " matches",
-		)
+		label := matchLabel(l.searchQuery, l.matchIndex, len(l.matchLines))
+		matchInfo := lipgloss.NewStyle().Foreground(l.styles.Primary).Render(label)
 		b.WriteString(matchInfo)
 		b.WriteString("\n")
 	}
 
-	b.WriteString(strings.Repeat("─", width-4))
+	b.WriteString(layout.separator)
 	b.WriteString("\n")
 
-	visibleHeight := height - 7
-	if l.searchActive || (l.searchQuery != "" && len(l.matchLines) > 0) {
-		visibleHeight--
-	}
-
-	if visibleHeight < 1 {
-		visibleHeight = 1
-	}
-
+	showSearch := l.searchActive || (l.searchQuery != "" && len(l.matchLines) > 0)
+	visibleHeight := visibleViewerRows(l.styles.Modal, height, showSearch)
 	endIdx := min(l.offset+visibleHeight, len(l.lines))
 
 	startIdx := max(l.offset, 0)
 
 	for i := startIdx; i < endIdx; i++ {
-		line := l.lines[i]
-		if len(line) > width-6 {
-			line = line[:width-9] + "..."
-		}
-
+		line := utils.Truncate(l.lines[i], layout.lineWidth)
 		highlighted := l.highlightLogLine(line)
 
 		searchMatch := l.searchQuery != "" &&
@@ -419,24 +402,15 @@ func (l *LogViewer) View(width, height int) string {
 		b.WriteString("\n")
 	}
 
-	if width > 40 {
-		separatorWidth := max(width-30, 0)
-
-		lineInfo := l.styles.Muted.Render(
-			lipgloss.NewStyle().Align(lipgloss.Right).Width(width - 8).
-				Render(strings.Repeat("─", separatorWidth) + " " +
-					l.styles.StatusValue.Render(
-						strings.TrimSpace(strings.Repeat(" ", 10)+
-							"Lines: "+string(rune('0'+len(l.lines)%10))),
-					)),
-		)
-		b.WriteString(lineInfo)
+	if width >= logFooterMinWidth {
+		separator := strings.Repeat("─", width-logFooterReservedWidth)
+		count := l.styles.StatusValue.Render("Lines: " + strconv.Itoa(len(l.lines)))
+		lineInfo := lipgloss.NewStyle().Align(lipgloss.Right).Width(layout.markedLineWidth).
+			Render(separator + " " + count)
+		b.WriteString(l.styles.Muted.Render(lineInfo))
 	}
 
-	return l.styles.Modal.
-		Width(width - 4).
-		Height(height - 2).
-		Render(b.String())
+	return layout.modal.Render(b.String())
 }
 
 func (l *LogViewer) highlightLogLine(line string) string {
@@ -456,11 +430,10 @@ func (l *LogViewer) highlightLogLine(line string) string {
 		return warnStyle.Render(line)
 	}
 
-	// Check for timestamp at start (common formats)
-	if len(line) > 20 {
-		// ISO format: 2024-01-15T10:30:00
-		if line[4] == '-' && line[7] == '-' && line[10] == 'T' {
-			return timestampStyle.Render(line[:23]) + " " + infoStyle.Render(line[24:])
+	if timestamp, message, ok := strings.Cut(line, " "); ok {
+		date, _, hasTime := strings.Cut(timestamp, "T")
+		if hasTime && len(date) == len(time.DateOnly) && strings.Contains(date, "-") {
+			return timestampStyle.Render(timestamp) + " " + infoStyle.Render(message)
 		}
 	}
 

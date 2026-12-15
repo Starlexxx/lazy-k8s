@@ -26,7 +26,7 @@ func TestSearchFocus(t *testing.T) {
 
 	search.Focus()
 
-	view := search.View(50)
+	view := search.View(testCompactWidth)
 	if view == "" {
 		t.Error("Search view should not be empty after focus")
 	}
@@ -39,7 +39,7 @@ func TestSearchBlur(t *testing.T) {
 	search.Focus()
 	search.Blur()
 
-	view := search.View(50)
+	view := search.View(testCompactWidth)
 	if view == "" {
 		t.Error("Search view should not be empty after blur")
 	}
@@ -86,7 +86,7 @@ func TestSearchView(t *testing.T) {
 	styles := createTestStyles()
 	search := NewSearch(styles)
 
-	view := search.View(80)
+	view := search.View(testTerminalWidth)
 
 	if view == "" {
 		t.Error("Search view should not be empty")
@@ -101,7 +101,7 @@ func TestSearchViewNarrowWidth(t *testing.T) {
 	styles := createTestStyles()
 	search := NewSearch(styles)
 
-	view := search.View(20)
+	view := search.View(testNarrowWidth)
 
 	if view == "" {
 		t.Error("Search view should not be empty with narrow width")

@@ -41,15 +41,7 @@ func (p *NamespacesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("enter"))):
+		case key.Matches(msg, panelKeys.Enter):
 			if p.Cursor() < len(p.filtered) {
 				ns := p.filtered[p.Cursor()]
 				p.client.SetNamespace(ns.Name)
@@ -60,6 +52,8 @@ func (p *NamespacesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					}
 				}
 			}
+		default:
+			p.handleNavigation(msg, len(p.filtered))
 		}
 
 	case namespacesLoadedMsg:
@@ -78,72 +72,37 @@ func (p *NamespacesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *NamespacesPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		ns := p.filtered[i]
-		line := p.renderNamespaceLine(ns, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderNamespaceLine, nil)
 }
 
-func (p *NamespacesPanel) renderNamespaceLine(ns corev1.Namespace, selected bool) string {
+func (p *NamespacesPanel) renderNamespaceLine(ns *corev1.Namespace, line string) string {
+	const (
+		statusAndAgeReserve = 25
+		compactNameReserve  = 6
+		compactPhaseReserve = shortStatusWidth + compactSuffixMargins
+	)
+
 	status := string(ns.Status.Phase)
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	if p.wide() {
+		nameW := max(p.width-statusAndAgeReserve, minNameWidth)
 
-	if p.width > 80 {
-		nameW := max(p.width-25, 10)
-
-		line += utils.PadRight(
-			utils.Truncate(ns.Name, nameW), nameW,
-		)
+		line += cell(ns.Name, nameW)
 
 		statusStyle := p.styles.GetStatusStyle(status)
-		line += " " + statusStyle.Render(utils.PadRight(status, 8))
+		line += columnGap + statusStyle.Render(utils.PadRight(status, shortStatusWidth))
 
 		age := utils.FormatAgeFromMeta(ns.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
+		line += columnGap + utils.PadRight(age, ageWidth)
 	} else {
-		name := utils.Truncate(ns.Name, p.width-6)
-		line += name
-		line = utils.PadRight(line, p.width-10)
+		line += utils.Truncate(ns.Name, p.width-compactNameReserve)
+		line = utils.PadRight(line, p.width-compactPhaseReserve)
 
 		statusStyle := p.styles.GetStatusStyle(status)
-		line += " " + statusStyle.Render(status)
+		line += columnGap + statusStyle.Render(status)
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *NamespacesPanel) DetailView(width, height int) string {
@@ -181,7 +140,8 @@ func (p *NamespacesPanel) DetailView(width, height int) string {
 		b.WriteString("\n")
 
 		for k, v := range ns.Annotations {
-			b.WriteString(fmt.Sprintf("  %s: %s\n", k, utils.Truncate(v, width-len(k)-6)))
+			prefix := rowIndent + k + ": "
+			b.WriteString(prefix + utils.Truncate(v, width-len(prefix)-len(rowIndent)) + "\n")
 		}
 	}
 
@@ -269,9 +229,7 @@ func (p *NamespacesPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *NamespacesPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.namespaces, p.filter, func(ns corev1.Namespace) string { return ns.Name }, &p.cursor,
-	)
+	p.filtered = filterByName(p.namespaces, p.filter, (*corev1.Namespace).GetName, &p.cursor)
 }
 
 func (p *NamespacesPanel) SetFilter(query string) {

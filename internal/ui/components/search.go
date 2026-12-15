@@ -8,16 +8,16 @@ import (
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
 )
 
+const filterInputWidth = 50
+
 type Search struct {
 	styles *theme.Styles
 	input  textinput.Model
 }
 
 func NewSearch(styles *theme.Styles) *Search {
-	ti := textinput.New()
+	ti := newTextInput(filterInputWidth)
 	ti.Placeholder = "type to filter..."
-	ti.CharLimit = 100
-	ti.Width = 50
 	ti.Prompt = "/ "
 	ti.PromptStyle = lipgloss.NewStyle().Foreground(styles.Primary)
 	ti.TextStyle = lipgloss.NewStyle().Foreground(styles.Text)
@@ -59,11 +59,9 @@ func (s *Search) Update(msg tea.Msg) (*Search, tea.Cmd) {
 }
 
 func (s *Search) View(width int) string {
-	s.input.Width = width - 6
+	bar := lipgloss.NewStyle().Foreground(s.styles.Text).Padding(0, 1)
+	barWidth := width - bar.GetHorizontalPadding()
+	s.input.Width = barWidth - bar.GetHorizontalPadding() - lipgloss.Width(s.input.Prompt)
 
-	return lipgloss.NewStyle().
-		Foreground(s.styles.Text).
-		Padding(0, 1).
-		Width(width - 2).
-		Render(s.input.View())
+	return bar.Width(barWidth).Render(s.input.View())
 }

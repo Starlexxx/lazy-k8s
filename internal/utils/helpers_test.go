@@ -18,6 +18,7 @@ func TestTruncate(t *testing.T) {
 		{"maxLen less than 3", "hello", 2, "he"},
 		{"empty string", "", 5, ""},
 		{"maxLen zero", "hello", 0, ""},
+		{"negative maxLen", "hello", -1, ""},
 	}
 
 	for _, tt := range tests {
@@ -27,6 +28,24 @@ func TestTruncate(t *testing.T) {
 				t.Errorf("Truncate(%q, %d) = %q, want %q", tt.input, tt.maxLen, result, tt.expected)
 			}
 		})
+	}
+}
+
+func TestTruncateWithSuffix(t *testing.T) {
+	for _, tt := range []struct {
+		suffix   string
+		maxLen   int
+		expected string
+	}{
+		{"..", 5, "abc.."},
+		{"..", 2, "ab"},
+		{"..", 6, "abcdef"},
+		{"", 4, "abcd"},
+	} {
+		got := TruncateWithSuffix("abcdef", tt.maxLen, tt.suffix)
+		if got != tt.expected {
+			t.Errorf("limit %d, suffix %q: got %q, want %q", tt.maxLen, tt.suffix, got, tt.expected)
+		}
 	}
 }
 

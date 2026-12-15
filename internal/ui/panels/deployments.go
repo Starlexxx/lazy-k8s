@@ -41,15 +41,7 @@ func (p *DeploymentsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("s"))):
+		case key.Matches(msg, panelKeys.Scale):
 			if p.cursor >= len(p.filtered) {
 				return p, nil
 			}
@@ -68,7 +60,7 @@ func (p *DeploymentsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					CurrentReplicas: replicas,
 				}
 			}
-		case key.Matches(msg, key.NewBinding(key.WithKeys("r"))):
+		case key.Matches(msg, panelKeys.Restart):
 			if p.cursor >= len(p.filtered) {
 				return p, nil
 			}
@@ -81,7 +73,7 @@ func (p *DeploymentsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					Namespace:      deploy.Namespace,
 				}
 			}
-		case key.Matches(msg, key.NewBinding(key.WithKeys("R"))):
+		case key.Matches(msg, panelKeys.Rollback):
 			if p.cursor >= len(p.filtered) {
 				return p, nil
 			}
@@ -94,7 +86,7 @@ func (p *DeploymentsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					Namespace:      deploy.Namespace,
 				}
 			}
-		case key.Matches(msg, key.NewBinding(key.WithKeys("V"))):
+		case key.Matches(msg, panelKeys.Diff):
 			if p.cursor >= len(p.filtered) {
 				return p, nil
 			}
@@ -107,6 +99,8 @@ func (p *DeploymentsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					Namespace:      deploy.Namespace,
 				}
 			}
+		default:
+			p.handleNavigation(msg, len(p.filtered))
 		}
 
 	case deploymentsLoadedMsg:
@@ -125,88 +119,44 @@ func (p *DeploymentsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *DeploymentsPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		deploy := p.filtered[i]
-		line := p.renderDeploymentLine(deploy, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderDeploymentLine, nil)
 }
 
-func (p *DeploymentsPanel) renderDeploymentLine(deploy appsv1.Deployment, selected bool) string {
-	ready := k8s.GetDeploymentReadyCount(&deploy)
+func (p *DeploymentsPanel) renderDeploymentLine(deploy *appsv1.Deployment, line string) string {
+	const (
+		deploymentDetailsReserve = 28
+		imageWidth               = 30
+	)
+
+	ready := k8s.GetDeploymentReadyCount(deploy)
 
 	readyStyle := p.styles.StatusRunning
-	if deploy.Status.ReadyReplicas < k8s.GetDeploymentDesiredReplicas(&deploy) {
+	if deploy.Status.ReadyReplicas < k8s.GetDeploymentDesiredReplicas(deploy) {
 		readyStyle = p.styles.StatusPending
 	}
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	if p.wide() {
+		nameW := p.namespacedNameWidth(deploymentDetailsReserve)
 
-	if p.width > 80 {
-		reserved := 28
-		if p.width > 120 && p.allNs {
-			reserved += 16
-		}
-
-		nameW := max(p.width-reserved, 10)
-
-		line += utils.PadRight(
-			utils.Truncate(deploy.Name, nameW), nameW,
-		)
-		line += " " + readyStyle.Render(utils.PadRight(ready, 7))
+		line += cell(deploy.Name, nameW)
+		line += columnGap + readyStyle.Render(utils.PadRight(ready, readyCountWidth))
 
 		age := utils.FormatAgeFromMeta(deploy.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
+		line += columnGap + utils.PadRight(age, ageWidth)
 
-		images := k8s.GetDeploymentImages(&deploy)
+		images := k8s.GetDeploymentImages(deploy)
 		if len(images) > 0 {
-			imgStr := utils.Truncate(images[0], 30)
-			line += " " + p.styles.Muted.Render(imgStr)
+			imgStr := utils.Truncate(images[0], imageWidth)
+			line += columnGap + p.styles.Muted.Render(imgStr)
 		}
 
-		if p.width > 120 && p.allNs {
-			line += " " + utils.Truncate(deploy.Namespace, 15)
-		}
+		line += p.namespaceColumn(deploy.Namespace)
 	} else {
-		name := utils.Truncate(deploy.Name, p.width-15)
-		line += name
-		line = utils.PadRight(line, p.width-10)
-		line += " " + readyStyle.Render(ready)
+		line = p.compactName(line, deploy.Name, compactReadyReserve)
+		line += columnGap + readyStyle.Render(ready)
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *DeploymentsPanel) DetailView(width, height int) string {
@@ -411,9 +361,7 @@ func (p *DeploymentsPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *DeploymentsPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.deployments, p.filter, func(d appsv1.Deployment) string { return d.Name }, &p.cursor,
-	)
+	p.filtered = filterByName(p.deployments, p.filter, (*appsv1.Deployment).GetName, &p.cursor)
 }
 
 func (p *DeploymentsPanel) SetFilter(query string) {

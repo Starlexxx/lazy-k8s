@@ -66,7 +66,7 @@ func TestHeaderView(t *testing.T) {
 	styles := createTestStyles()
 	header := NewHeader(styles, "prod-cluster", "kube-system")
 
-	view := header.View(100)
+	view := header.View(testWideWidth)
 
 	if !strings.Contains(view, "lazy-k8s") {
 		t.Error("Header view should contain 'lazy-k8s' title")
@@ -90,7 +90,7 @@ func TestHeaderViewNarrowWidth(t *testing.T) {
 	header := NewHeader(styles, "context", "namespace")
 
 	// Test with very narrow width (should not panic)
-	view := header.View(20)
+	view := header.View(testNarrowWidth)
 
 	if view == "" {
 		t.Error("Header view should not be empty even with narrow width")
@@ -117,7 +117,7 @@ func TestHeaderViewLongValues(t *testing.T) {
 	longNamespace := "very-long-namespace-name-that-is-also-quite-long"
 	header := NewHeader(styles, longContext, longNamespace)
 
-	view := header.View(80)
+	view := header.View(testTerminalWidth)
 
 	// Should contain the values (possibly truncated in display)
 	if !strings.Contains(view, "lazy-k8s") {

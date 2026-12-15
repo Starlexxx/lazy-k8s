@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -41,16 +40,7 @@ func (p *IngressPanel) Init() tea.Cmd {
 func (p *IngressPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		}
+		p.handleNavigation(msg, len(p.filtered))
 
 	case ingressLoadedMsg:
 		p.ingresses = msg.ingresses
@@ -68,80 +58,38 @@ func (p *IngressPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *IngressPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		ing := p.filtered[i]
-		line := p.renderIngressLine(ing, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderIngressLine, nil)
 }
 
-func (p *IngressPanel) renderIngressLine(ing networkingv1.Ingress, selected bool) string {
-	hosts := p.getIngressHosts(&ing)
+func (p *IngressPanel) renderIngressLine(ing *networkingv1.Ingress, line string) string {
+	const (
+		ingressDetailsReserve = 50
+		hostsWidth            = 25
+		addressWidth          = 15
+		compactHostsWidth     = 12
+		compactHostsReserve   = 15
+	)
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	hosts := p.getIngressHosts(ing)
 
-	if p.width > 80 {
-		reserved := 50
-		if p.width > 120 && p.allNs {
-			reserved += 16
-		}
+	if p.wide() {
+		nameW := p.namespacedNameWidth(ingressDetailsReserve)
 
-		nameW := max(p.width-reserved, 10)
+		line += cell(ing.Name, nameW)
+		line += columnGap + cell(hosts, hostsWidth)
 
-		line += utils.PadRight(
-			utils.Truncate(ing.Name, nameW), nameW,
-		)
-		line += " " + utils.PadRight(utils.Truncate(hosts, 25), 25)
-
-		address := p.getIngressAddress(&ing)
-		line += " " + utils.PadRight(utils.Truncate(address, 15), 15)
+		address := p.getIngressAddress(ing)
+		line += columnGap + cell(address, addressWidth)
 
 		age := utils.FormatAgeFromMeta(ing.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
-
-		if p.width > 120 && p.allNs {
-			line += " " + utils.Truncate(ing.Namespace, 15)
-		}
+		line += columnGap + utils.PadRight(age, ageWidth)
+		line += p.namespaceColumn(ing.Namespace)
 	} else {
-		name := utils.Truncate(ing.Name, p.width-15)
-		line += name
-		line = utils.PadRight(line, p.width-15)
-		line += " " + utils.Truncate(hosts, 12)
+		line = p.compactName(line, ing.Name, compactHostsReserve)
+		line += columnGap + utils.Truncate(hosts, compactHostsWidth)
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *IngressPanel) getIngressHosts(ing *networkingv1.Ingress) string {
@@ -381,9 +329,7 @@ func (p *IngressPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *IngressPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.ingresses, p.filter, func(i networkingv1.Ingress) string { return i.Name }, &p.cursor,
-	)
+	p.filtered = filterByName(p.ingresses, p.filter, (*networkingv1.Ingress).GetName, &p.cursor)
 }
 
 func (p *IngressPanel) SetFilter(query string) {

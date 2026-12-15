@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	corev1 "k8s.io/api/core/v1"
@@ -15,13 +14,18 @@ import (
 	"github.com/Starlexxx/lazy-k8s/internal/utils"
 )
 
+const (
+	nodeRolesWidth   = 15
+	nodeVersionWidth = 12
+)
+
 type NodesPanel struct {
 	BasePanel
 	client   *k8s.Client
 	styles   *theme.Styles
 	nodes    []corev1.Node
 	filtered []corev1.Node
-	metrics  map[string]NodeMetrics
+	metrics  map[string]k8s.NodeMetrics
 }
 
 func NewNodesPanel(client *k8s.Client, styles *theme.Styles) *NodesPanel {
@@ -42,16 +46,7 @@ func (p *NodesPanel) Init() tea.Cmd {
 func (p *NodesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		}
+		p.handleNavigation(msg, len(p.filtered))
 
 	case nodesLoadedMsg:
 		p.nodes = msg.nodes
@@ -59,8 +54,8 @@ func (p *NodesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 
 		return p, nil
 
-	case NodeMetricsMsg:
-		p.metrics = msg.Metrics
+	case MetricsMsg:
+		p.metrics = msg.Nodes
 
 		return p, nil
 
@@ -74,157 +69,76 @@ func (p *NodesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *NodesPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	extraHeader := 0
-
-	if p.width > 80 {
-		b.WriteString(p.renderNodeHeader())
-		b.WriteString("\n")
-
-		extraHeader = 1
-	}
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), extraHeader)
-
-	for i := startIdx; i < endIdx; i++ {
-		node := p.filtered[i]
-		line := p.renderNodeLine(node, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderNodeLine, p.renderNodeHeader)
 }
 
 func (p *NodesPanel) renderNodeHeader() string {
 	hasMetrics := len(p.metrics) > 0
 
 	nameW := p.nodeNameWidth(hasMetrics)
-	header := "  " + utils.PadRight("NAME", nameW)
+	header := rowIndent + utils.PadRight("NAME", nameW)
 
 	if hasMetrics {
-		header += " " + utils.PadLeft("CPU", 5)
-		header += " " + utils.PadLeft("MEM", 6)
+		header += metricsHeader()
 	}
 
-	header += " " + utils.PadRight("STATUS", 8)
-	header += " " + utils.PadRight("ROLES", 15)
-	header += " " + utils.PadRight("VERSION", 12)
-	header += " " + utils.PadRight("AGE", 8)
+	header += columnGap + utils.PadRight("STATUS", shortStatusWidth)
+	header += columnGap + utils.PadRight("ROLES", nodeRolesWidth)
+	header += columnGap + utils.PadRight("VERSION", nodeVersionWidth)
+	header += columnGap + utils.PadRight("AGE", ageWidth)
 
 	return p.styles.TableHeader.Render(
-		utils.Truncate(header, p.width-2),
+		utils.Truncate(header, p.width-p.styles.Panel.GetHorizontalPadding()),
 	)
 }
 
 func (p *NodesPanel) nodeNameWidth(hasMetrics bool) int {
-	// Reserve space for: status(8) + roles(15) + version(12) + age(8) + padding
-	reserved := 50
+	reserved := tableReserve(
+		hasMetrics, shortStatusWidth, nodeRolesWidth, nodeVersionWidth, ageWidth,
+	)
 
-	if hasMetrics {
-		reserved += 13
-	}
-
-	nameW := max(p.width-reserved, 10)
-
-	return nameW
+	return max(p.width-reserved, minNameWidth)
 }
 
-func (p *NodesPanel) renderNodeLine(node corev1.Node, selected bool) string {
-	status := k8s.GetNodeStatus(&node)
+func (p *NodesPanel) renderNodeLine(node *corev1.Node, line string) string {
+	status := k8s.GetNodeStatus(node)
 
-	hasMetrics := false
-
-	var cpuStr, memStr string
+	var metrics string
 
 	if m, ok := p.metrics[node.Name]; ok {
-		hasMetrics = true
-		cpuStr = utils.FormatCPU(m.CPU)
-		memStr = utils.FormatMemory(m.Memory)
+		metrics = metricsColumns(p.styles, m.CPU, m.Memory)
 	}
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
-
-	if p.width > 80 {
-		nameW := p.nodeNameWidth(hasMetrics)
-		line += utils.PadRight(utils.Truncate(node.Name, nameW), nameW)
-
-		if hasMetrics {
-			line += " " + p.styles.Muted.Render(utils.PadLeft(cpuStr, 5))
-			line += " " + p.styles.Muted.Render(utils.PadLeft(memStr, 6))
-		}
+	if p.wide() {
+		line += cell(node.Name, p.nodeNameWidth(metrics != "")) + metrics
 
 		statusStyle := p.styles.GetStatusStyle(status)
-		line += " " + statusStyle.Render(utils.PadRight(status, 8))
+		line += columnGap + statusStyle.Render(utils.PadRight(status, shortStatusWidth))
 
-		roles := k8s.GetNodeRoles(&node)
-		line += " " + utils.PadRight(utils.Truncate(roles, 15), 15)
+		roles := k8s.GetNodeRoles(node)
+		line += columnGap + cell(roles, nodeRolesWidth)
 
 		version := node.Status.NodeInfo.KubeletVersion
-		line += " " + utils.PadRight(utils.Truncate(version, 12), 12)
+		line += columnGap + cell(version, nodeVersionWidth)
 
 		age := utils.FormatAgeFromMeta(node.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
+		line += columnGap + utils.PadRight(age, ageWidth)
 
-		if selected && p.focused {
-			return p.styles.ListItemFocused.Render(line)
-		} else if selected {
-			return p.styles.ListItemSelected.Render(line)
-		}
-
-		return p.styles.ListItem.Render(line)
+		return line
 	}
 
-	nameWidth := p.width - 12
+	const (
+		compactNodeStatusReserve = shortStatusWidth + compactSuffixMargins
+		compactNodeNameReserve   = compactNodeStatusReserve + len(rowIndent)
+	)
 
-	if hasMetrics {
-		nameWidth = p.width - 28
-	}
-
-	if nameWidth < 10 {
-		nameWidth = 10
-	}
-
-	line += utils.Truncate(node.Name, nameWidth)
-
-	if hasMetrics {
-		line = utils.PadRight(line, p.width-25)
-		line += " " + p.styles.Muted.Render(utils.PadLeft(cpuStr, 5))
-		line += " " + p.styles.Muted.Render(utils.PadLeft(memStr, 6))
-	} else {
-		line = utils.PadRight(line, p.width-10)
-	}
-
+	line = p.compactMetricRow(
+		line, node.Name, metrics, compactNodeNameReserve, compactNodeStatusReserve,
+	)
 	statusStyle := p.styles.GetStatusStyle(status)
-	line += " " + statusStyle.Render(status)
+	line += columnGap + statusStyle.Render(status)
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *NodesPanel) DetailView(width, height int) string {
@@ -451,12 +365,7 @@ func (p *NodesPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *NodesPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.nodes,
-		p.filter,
-		func(n corev1.Node) string { return n.Name },
-		&p.cursor,
-	)
+	p.filtered = filterByName(p.nodes, p.filter, (*corev1.Node).GetName, &p.cursor)
 }
 
 func (p *NodesPanel) SetFilter(query string) {

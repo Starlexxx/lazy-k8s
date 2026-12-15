@@ -8,6 +8,11 @@ import (
 	"github.com/spf13/viper"
 )
 
+const (
+	DefaultLogLines        = 100
+	DefaultRefreshInterval = 5
+)
+
 type Config struct {
 	Kubeconfig  string
 	Context     string
@@ -90,9 +95,9 @@ func Load() (*Config, error) {
 		},
 		Defaults: DefaultsConfig{
 			Namespace:       "default",
-			LogLines:        100,
+			LogLines:        DefaultLogLines,
 			FollowLogs:      true,
-			RefreshInterval: 5,
+			RefreshInterval: DefaultRefreshInterval,
 		},
 		Panels: PanelsConfig{
 			Visible: []string{"namespaces", "pods", "deployments", "services"},

@@ -1,6 +1,10 @@
 package panels
 
 import (
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
@@ -14,6 +18,132 @@ import (
 	"github.com/Starlexxx/lazy-k8s/internal/k8s"
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
 )
+
+const (
+	narrowTestWidth = 60
+	wideTestWidth   = 150
+	testPanelHeight = 30
+)
+
+func TestPanelNavigationAndScrolling(t *testing.T) {
+	const scrollingHeight = 6
+
+	panel := NewPodsPanel(createTestK8sClient(), createTestStyles())
+	pods := []corev1.Pod{testPod(), testPod(), testPod()}
+	pods[0].Name, pods[1].Name, pods[2].Name = "first", "second", "third"
+	panel.Update(podsLoadedMsg{pods: pods})
+	panel.SetSize(wideTestWidth, scrollingHeight)
+	panel.SetFocused(true)
+
+	for _, step := range []struct {
+		key  tea.KeyMsg
+		want string
+	}{
+		{tea.KeyMsg{Type: tea.KeyUp}, "first"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}}, "second"},
+		{tea.KeyMsg{Type: tea.KeyDown}, "third"},
+		{tea.KeyMsg{Type: tea.KeyDown}, "third"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}}, "second"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}}, "first"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}}, "third"},
+	} {
+		panel.Update(step.key)
+
+		if got := panel.SelectedName(); got != step.want {
+			t.Fatalf("after %q selected %q, want %q", step.key, got, step.want)
+		}
+	}
+
+	view := panel.View()
+	if strings.Contains(view, "first") || !strings.Contains(view, "  second") ||
+		!strings.Contains(view, "> third") || !strings.Contains(view, "READY") {
+		t.Errorf("expected a header and the last two rows, got:\n%s", view)
+	}
+
+	panel.SetSize(narrowTestWidth, scrollingHeight)
+
+	if view := panel.View(); !strings.Contains(view, "first") || strings.Contains(view, "READY") {
+		t.Errorf("expected all three rows without a header, got:\n%s", view)
+	}
+}
+
+func TestPanelSelectionAfterRefresh(t *testing.T) {
+	client, styles := createTestK8sClient(), createTestStyles()
+	for _, tt := range []struct {
+		panel                Panel
+		full, shorter, empty tea.Msg
+		want                 string
+	}{
+		{
+			NewPodsPanel(client, styles),
+			podsLoadedMsg{pods: []corev1.Pod{testPod(), testPod()}},
+			podsLoadedMsg{pods: []corev1.Pod{testPod()}},
+			podsLoadedMsg{},
+			"test-pod",
+		},
+		{
+			NewEventsPanel(client, styles),
+			eventsLoadedMsg{events: []corev1.Event{testEvent(), testEvent()}},
+			eventsLoadedMsg{events: []corev1.Event{testEvent()}},
+			eventsLoadedMsg{},
+			"test-event",
+		},
+	} {
+		t.Run(tt.panel.Title(), func(t *testing.T) {
+			tt.panel.Update(tt.full)
+			tt.panel.Update(tea.KeyMsg{Type: tea.KeyDown})
+			tt.panel.Update(tt.shorter)
+
+			if got := tt.panel.SelectedName(); got != tt.want {
+				t.Errorf("selected %q after refresh, want %q", got, tt.want)
+			}
+
+			tt.panel.Update(tt.empty)
+
+			if tt.panel.SelectedItem() != nil {
+				t.Error("empty list should have no selection")
+			}
+		})
+	}
+}
+
+func TestPanelFilterAndClear(t *testing.T) {
+	client, styles := createTestK8sClient(), createTestStyles()
+	pods := NewPodsPanel(client, styles)
+	other := testPod()
+	other.Name = "other"
+	pods.Update(podsLoadedMsg{pods: []corev1.Pod{testPod(), other}})
+	pods.Update(tea.KeyMsg{Type: tea.KeyDown})
+	pods.SetFilter("TEST")
+
+	if got := pods.SelectedName(); got != "test-pod" {
+		t.Errorf("selected %q after filtering, want test-pod", got)
+	}
+
+	pods.SetFilter("")
+	pods.Update(tea.KeyMsg{Type: tea.KeyDown})
+
+	if got := pods.SelectedName(); got != "other" {
+		t.Errorf("selected %q after clearing filter and moving down, want other", got)
+	}
+
+	events := NewEventsPanel(client, styles)
+	events.Update(eventsLoadedMsg{events: []corev1.Event{testEvent()}})
+
+	for _, query := range []string{"PULLED", "image", "test-pod"} {
+		events.SetFilter(query)
+
+		if got := events.SelectedName(); got != "test-event" {
+			t.Errorf("event filter %q selected %q, want test-event", query, got)
+		}
+	}
+
+	events.SetFilter("unmatched")
+
+	if events.SelectedItem() != nil {
+		t.Error("unmatched event filter should leave no selection")
+	}
+}
 
 func createTestStyles() *theme.Styles {
 	cfg := &config.ThemeConfig{

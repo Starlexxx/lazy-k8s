@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -41,16 +40,7 @@ func (p *PVPanel) Init() tea.Cmd {
 func (p *PVPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		}
+		p.handleNavigation(msg, len(p.filtered))
 
 	case pvLoadedMsg:
 		p.pvs = msg.pvs
@@ -68,76 +58,34 @@ func (p *PVPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *PVPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		pv := p.filtered[i]
-		line := p.renderPVLine(pv, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderPVLine, nil)
 }
 
-func (p *PVPanel) renderPVLine(pv corev1.PersistentVolume, selected bool) string {
+func (p *PVPanel) renderPVLine(pv *corev1.PersistentVolume, line string) string {
+	const volumeDetailsReserve = 40
+
 	status := string(pv.Status.Phase)
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	if p.wide() {
+		nameW := max(p.width-volumeDetailsReserve, minNameWidth)
 
-	if p.width > 80 {
-		nameW := max(p.width-40, 10)
-
-		line += utils.PadRight(
-			utils.Truncate(pv.Name, nameW), nameW,
-		)
+		line += cell(pv.Name, nameW)
 
 		statusStyle := p.styles.GetStatusStyle(status)
-		line += " " + statusStyle.Render(
-			utils.PadRight(utils.Truncate(status, 10), 10),
-		)
+		line += columnGap + statusStyle.Render(cell(status, statusWidth))
 
 		capacity := pv.Spec.Capacity[corev1.ResourceStorage]
-		line += " " + utils.PadRight(capacity.String(), 8)
+		line += columnGap + utils.PadRight(capacity.String(), capacityWidth)
 
 		age := utils.FormatAgeFromMeta(pv.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
+		line += columnGap + utils.PadRight(age, ageWidth)
 	} else {
-		name := utils.Truncate(pv.Name, p.width-15)
-		line += name
-		line = utils.PadRight(line, p.width-12)
+		line = p.compactName(line, pv.Name, compactStatusReserve)
 		statusStyle := p.styles.GetStatusStyle(status)
-		line += " " + statusStyle.Render(utils.Truncate(status, 10))
+		line += columnGap + statusStyle.Render(utils.Truncate(status, statusWidth))
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *PVPanel) DetailView(width, height int) string {
@@ -327,12 +275,7 @@ func (p *PVPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *PVPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.pvs,
-		p.filter,
-		func(pv corev1.PersistentVolume) string { return pv.Name },
-		&p.cursor,
-	)
+	p.filtered = filterByName(p.pvs, p.filter, (*corev1.PersistentVolume).GetName, &p.cursor)
 }
 
 func (p *PVPanel) SetFilter(query string) {

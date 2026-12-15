@@ -8,6 +8,8 @@ import (
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
 )
 
+const globalSearchPageStep = 10
+
 // GlobalSearch manages the text input and cursor state for cross-resource search.
 // Rendering is handled by ui.go to avoid import cycles with the panels package.
 type GlobalSearch struct {
@@ -18,10 +20,8 @@ type GlobalSearch struct {
 }
 
 func NewGlobalSearch(styles *theme.Styles) *GlobalSearch {
-	ti := textinput.New()
+	ti := newTextInput(dialogInputWidth)
 	ti.Placeholder = "type to search..."
-	ti.CharLimit = 100
-	ti.Width = 40
 	ti.Prompt = "ctrl+f "
 	ti.PromptStyle = lipgloss.NewStyle().
 		Foreground(styles.Primary)
@@ -102,7 +102,7 @@ func (g *GlobalSearch) Update(
 		return g, nil, false
 
 	case "ctrl+u":
-		g.cursor -= 10
+		g.cursor -= globalSearchPageStep
 		if g.cursor < 0 {
 			g.cursor = 0
 		}
@@ -110,7 +110,7 @@ func (g *GlobalSearch) Update(
 		return g, nil, false
 
 	case "ctrl+d":
-		g.cursor += 10
+		g.cursor += globalSearchPageStep
 		if g.cursor >= resultCount {
 			g.cursor = max(resultCount-1, 0)
 		}

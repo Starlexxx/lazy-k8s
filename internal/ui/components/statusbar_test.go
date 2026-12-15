@@ -88,7 +88,7 @@ func TestStatusBarViewDefault(t *testing.T) {
 	styles := createTestStyles()
 	statusBar := NewStatusBar(styles)
 
-	view := statusBar.View(100)
+	view := statusBar.View(testWideWidth)
 
 	// Should contain default hints
 	hints := []string{"quit", "help", "next panel", "search", "context", "namespace"}
@@ -104,7 +104,7 @@ func TestStatusBarViewWithMessage(t *testing.T) {
 	statusBar := NewStatusBar(styles)
 
 	statusBar.SetMessage("Pod deleted successfully")
-	view := statusBar.View(100)
+	view := statusBar.View(testWideWidth)
 
 	if !strings.Contains(view, "Pod deleted successfully") {
 		t.Error("Status bar view should contain the message")
@@ -119,7 +119,7 @@ func TestStatusBarViewWithError(t *testing.T) {
 	statusBar := NewStatusBar(styles)
 
 	statusBar.SetError("Failed to connect to cluster")
-	view := statusBar.View(100)
+	view := statusBar.View(testWideWidth)
 
 	if !strings.Contains(view, "Error:") {
 		t.Error("Error status bar view should contain 'Error:' prefix")
@@ -135,7 +135,7 @@ func TestStatusBarViewNarrowWidth(t *testing.T) {
 	statusBar := NewStatusBar(styles)
 
 	// Test with narrow width (should not panic)
-	view := statusBar.View(20)
+	view := statusBar.View(testNarrowWidth)
 
 	if view == "" {
 		t.Error("Status bar view should not be empty even with narrow width")

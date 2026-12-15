@@ -14,13 +14,18 @@ import (
 	"github.com/Starlexxx/lazy-k8s/internal/utils"
 )
 
+const (
+	podReadyWidth    = 5
+	podRestartsWidth = 8
+)
+
 type PodsPanel struct {
 	BasePanel
 	client   *k8s.Client
 	styles   *theme.Styles
 	pods     []corev1.Pod
 	filtered []corev1.Pod
-	metrics  map[string]PodMetrics
+	metrics  map[string]k8s.PodMetrics
 }
 
 func NewPodsPanel(client *k8s.Client, styles *theme.Styles) *PodsPanel {
@@ -42,15 +47,7 @@ func (p *PodsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("p"))):
+		case key.Matches(msg, panelKeys.PortForward):
 			if p.cursor >= len(p.filtered) {
 				return p, nil
 			}
@@ -72,7 +69,7 @@ func (p *PodsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					Ports:     ports,
 				}
 			}
-		case key.Matches(msg, key.NewBinding(key.WithKeys("x"))):
+		case key.Matches(msg, panelKeys.Exec):
 			if p.cursor >= len(p.filtered) {
 				return p, nil
 			}
@@ -91,6 +88,8 @@ func (p *PodsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					Containers: containers,
 				}
 			}
+		default:
+			p.handleNavigation(msg, len(p.filtered))
 		}
 
 	case podsLoadedMsg:
@@ -99,8 +98,8 @@ func (p *PodsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 
 		return p, nil
 
-	case PodMetricsMsg:
-		p.metrics = msg.Metrics
+	case MetricsMsg:
+		p.metrics = msg.Pods
 
 		return p, nil
 
@@ -114,186 +113,71 @@ func (p *PodsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *PodsPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	extraHeader := 0
-
-	if p.width > 80 {
-		b.WriteString(p.renderPodHeader())
-		b.WriteString("\n")
-
-		extraHeader = 1
-	}
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), extraHeader)
-
-	for i := startIdx; i < endIdx; i++ {
-		pod := p.filtered[i]
-		line := p.renderPodLine(pod, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderPodLine, p.renderPodHeader)
 }
 
 func (p *PodsPanel) renderPodHeader() string {
 	hasMetrics := len(p.metrics) > 0
 
-	header := "  " + utils.PadRight("NAME", p.podNameWidth(hasMetrics))
+	header := rowIndent + utils.PadRight("NAME", p.podNameWidth(hasMetrics))
 
 	if hasMetrics {
-		header += " " + utils.PadLeft("CPU", 5)
-		header += " " + utils.PadLeft("MEM", 6)
+		header += metricsHeader()
 	}
 
-	header += " " + utils.PadRight("STATUS", 10)
-	header += " " + utils.PadRight("READY", 5)
-	header += " " + utils.PadRight("RESTARTS", 8)
-	header += " " + utils.PadRight("AGE", 8)
+	header += columnGap + utils.PadRight("STATUS", statusWidth)
+	header += columnGap + utils.PadRight("READY", podReadyWidth)
+	header += columnGap + utils.PadRight("RESTARTS", podRestartsWidth)
+	header += columnGap + utils.PadRight("AGE", ageWidth)
 
-	if p.width > 120 && p.allNs {
-		header += " " + utils.PadRight("NAMESPACE", 15)
+	if p.showNamespace() {
+		header += columnGap + utils.PadRight("NAMESPACE", namespaceWidth)
 	}
 
 	return p.styles.TableHeader.Render(
-		utils.Truncate(header, p.width-2),
+		utils.Truncate(header, p.width-p.styles.Panel.GetHorizontalPadding()),
 	)
 }
 
 func (p *PodsPanel) podNameWidth(hasMetrics bool) int {
-	// Reserve space for: status(10) + ready(5) + restarts(8) + age(8) + padding
-	reserved := 38
+	reserved := tableReserve(hasMetrics, statusWidth, podReadyWidth, podRestartsWidth, ageWidth)
 
-	if hasMetrics {
-		reserved += 13
-	}
-
-	if p.width > 120 && p.allNs {
-		reserved += 16
-	}
-
-	nameW := max(p.width-reserved, 10)
-
-	return nameW
+	return p.namespacedNameWidth(reserved)
 }
 
-func (p *PodsPanel) renderPodLine(pod corev1.Pod, selected bool) string {
-	status := k8s.GetPodStatus(&pod)
+func (p *PodsPanel) renderPodLine(pod *corev1.Pod, line string) string {
+	status := k8s.GetPodStatus(pod)
+	statusStyle := p.styles.GetStatusStyle(status)
 
 	metricsKey := pod.Namespace + "/" + pod.Name
-	hasMetrics := false
 
-	var cpuStr, memStr string
+	var metrics string
 
 	if m, ok := p.metrics[metricsKey]; ok {
-		hasMetrics = true
-		cpuStr = utils.FormatCPU(m.CPU)
-		memStr = utils.FormatMemory(m.Memory)
+		metrics = metricsColumns(p.styles, m.CPU, m.Memory)
 	}
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
+	if !p.wide() {
+		line = p.compactMetricRow(line, pod.Name, metrics, defaultNameReserve, compactStatusReserve)
+
+		return line + columnGap + statusStyle.Render(utils.Truncate(status, statusWidth))
 	}
 
-	if p.width > 80 {
-		return p.renderPodLineWide(
-			pod, selected, hasMetrics, cpuStr, memStr, status,
-		)
-	}
+	line += cell(pod.Name, p.podNameWidth(metrics != "")) + metrics
+	line += columnGap + statusStyle.Render(cell(status, statusWidth))
 
-	nameWidth := p.width - 15
+	ready := k8s.GetPodReadyCount(pod)
+	line += columnGap + utils.PadRight(ready, podReadyWidth)
 
-	if hasMetrics {
-		nameWidth = p.width - 28
-	}
-
-	if nameWidth < 10 {
-		nameWidth = 10
-	}
-
-	line += utils.Truncate(pod.Name, nameWidth)
-
-	if hasMetrics {
-		line = utils.PadRight(line, p.width-25)
-		line += " " + p.styles.Muted.Render(utils.PadLeft(cpuStr, 5))
-		line += " " + p.styles.Muted.Render(utils.PadLeft(memStr, 6))
-	} else {
-		line = utils.PadRight(line, p.width-12)
-	}
-
-	statusStyle := p.styles.GetStatusStyle(status)
-	line += " " + statusStyle.Render(utils.Truncate(status, 10))
-
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
-}
-
-func (p *PodsPanel) renderPodLineWide(
-	pod corev1.Pod,
-	selected, hasMetrics bool,
-	cpuStr, memStr, status string,
-) string {
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
-
-	nameW := p.podNameWidth(hasMetrics)
-	line += utils.PadRight(utils.Truncate(pod.Name, nameW), nameW)
-
-	if hasMetrics {
-		line += " " + p.styles.Muted.Render(utils.PadLeft(cpuStr, 5))
-		line += " " + p.styles.Muted.Render(utils.PadLeft(memStr, 6))
-	}
-
-	statusStyle := p.styles.GetStatusStyle(status)
-	line += " " + statusStyle.Render(utils.PadRight(utils.Truncate(status, 10), 10))
-
-	ready := k8s.GetPodReadyCount(&pod)
-	line += " " + utils.PadRight(ready, 5)
-
-	restarts := fmt.Sprintf("%d", k8s.GetPodRestarts(&pod))
-	line += " " + utils.PadRight(restarts, 8)
+	restarts := fmt.Sprintf("%d", k8s.GetPodRestarts(pod))
+	line += columnGap + utils.PadRight(restarts, podRestartsWidth)
 
 	age := utils.FormatAgeFromMeta(pod.CreationTimestamp)
-	line += " " + utils.PadRight(age, 8)
+	line += columnGap + utils.PadRight(age, ageWidth)
 
-	if p.width > 120 && p.allNs {
-		line += " " + utils.Truncate(pod.Namespace, 15)
-	}
+	line += p.namespaceColumn(pod.Namespace)
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *PodsPanel) DetailView(width, height int) string {
@@ -359,8 +243,21 @@ func (p *PodsPanel) DetailView(width, height int) string {
 	b.WriteString(p.styles.DetailTitle.Render("Containers:"))
 	b.WriteString("\n")
 
-	// Table header
-	header := fmt.Sprintf("  %-20s %-8s %-10s %-8s", "NAME", "READY", "STATUS", "RESTARTS")
+	containerRow := func(name, ready, state, restarts string) string {
+		const (
+			containerNameWidth  = 20
+			containerReadyWidth = 8
+		)
+
+		return fmt.Sprintf("  %-*s %-*s %-*s %-*s",
+			containerNameWidth, utils.Truncate(name, containerNameWidth),
+			containerReadyWidth, ready,
+			statusWidth, utils.Truncate(state, statusWidth),
+			podRestartsWidth, restarts,
+		)
+	}
+
+	header := containerRow("NAME", "READY", "STATUS", "RESTARTS")
 	b.WriteString(p.styles.TableHeader.Render(header))
 	b.WriteString("\n")
 
@@ -395,12 +292,7 @@ func (p *PodsPanel) DetailView(width, height int) string {
 			}
 		}
 
-		row := fmt.Sprintf("  %-20s %-8s %-10s %-8d",
-			utils.Truncate(container.Name, 20),
-			ready,
-			utils.Truncate(state, 10),
-			restarts,
-		)
+		row := containerRow(container.Name, ready, state, fmt.Sprint(restarts))
 		b.WriteString(p.styles.TableRow.Render(row))
 		b.WriteString("\n")
 	}
@@ -545,12 +437,7 @@ func (p *PodsPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *PodsPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.pods,
-		p.filter,
-		func(pod corev1.Pod) string { return pod.Name },
-		&p.cursor,
-	)
+	p.filtered = filterByName(p.pods, p.filter, (*corev1.Pod).GetName, &p.cursor)
 }
 
 func (p *PodsPanel) SetFilter(query string) {

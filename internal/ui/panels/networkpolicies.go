@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	networkingv1 "k8s.io/api/networking/v1"
 
@@ -40,16 +39,7 @@ func (p *NetworkPoliciesPanel) Init() tea.Cmd {
 func (p *NetworkPoliciesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		}
+		p.handleNavigation(msg, len(p.filtered))
 
 	case networkPoliciesLoadedMsg:
 		p.networkPolicies = msg.networkPolicies
@@ -67,82 +57,32 @@ func (p *NetworkPoliciesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *NetworkPoliciesPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		np := p.filtered[i]
-		line := p.renderNetworkPolicyLine(np, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderNetworkPolicyLine, nil)
 }
 
 func (p *NetworkPoliciesPanel) renderNetworkPolicyLine(
-	np networkingv1.NetworkPolicy,
-	selected bool,
+	np *networkingv1.NetworkPolicy,
+	line string,
 ) string {
-	rules := k8s.GetNetworkPolicyRuleSummary(&np)
+	const compactRulesReserve = summaryWidth + compactSuffixMargins
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	rules := k8s.GetNetworkPolicyRuleSummary(np)
 
-	if p.width > 80 {
-		reserved := 35
-		if p.width > 120 && p.allNs {
-			reserved += 16
-		}
+	if p.wide() {
+		nameW := p.namespacedNameWidth(summaryAndAgeReserve)
 
-		nameW := max(p.width-reserved, 10)
-
-		line += utils.PadRight(
-			utils.Truncate(np.Name, nameW), nameW,
-		)
-		line += " " + p.styles.StatusRunning.Render(
-			utils.PadRight(rules, 18),
-		)
+		line += cell(np.Name, nameW)
+		line += columnGap + p.styles.StatusRunning.Render(utils.PadRight(rules, summaryWidth))
 
 		age := utils.FormatAgeFromMeta(np.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
-
-		if p.width > 120 && p.allNs {
-			line += " " + utils.Truncate(np.Namespace, 15)
-		}
+		line += columnGap + utils.PadRight(age, ageWidth)
+		line += p.namespaceColumn(np.Namespace)
 	} else {
-		name := utils.Truncate(np.Name, p.width-15)
-		line += name
-		line = utils.PadRight(line, p.width-20)
-		line += " " + p.styles.StatusRunning.Render(rules)
+		line = p.compactName(line, np.Name, compactRulesReserve)
+		line += columnGap + p.styles.StatusRunning.Render(rules)
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *NetworkPoliciesPanel) DetailView(width, height int) string {
@@ -361,10 +301,7 @@ func (p *NetworkPoliciesPanel) GetSelectedDescribe() (string, error) {
 
 func (p *NetworkPoliciesPanel) applyFilter() {
 	p.filtered = filterByName(
-		p.networkPolicies,
-		p.filter,
-		func(n networkingv1.NetworkPolicy) string { return n.Name },
-		&p.cursor,
+		p.networkPolicies, p.filter, (*networkingv1.NetworkPolicy).GetName, &p.cursor,
 	)
 }
 

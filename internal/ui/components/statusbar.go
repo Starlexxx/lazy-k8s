@@ -1,7 +1,7 @@
 package components
 
 import (
-	"github.com/charmbracelet/lipgloss"
+	"strings"
 
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
 )
@@ -52,14 +52,7 @@ func (s *StatusBar) View(width int) string {
 			s.styles.StatusKey.Render("n") + " namespace",
 		}
 
-		content = lipgloss.JoinHorizontal(lipgloss.Left,
-			hints[0], " │ ",
-			hints[1], " │ ",
-			hints[2], " │ ",
-			hints[3], " │ ",
-			hints[4], " │ ",
-			hints[5],
-		)
+		content = strings.Join(hints, " │ ")
 	}
 
 	return s.styles.StatusBar.Width(width).Render(content)

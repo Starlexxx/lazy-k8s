@@ -10,6 +10,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
+const logStreamBufferLines = 100
+
 type LogOptions struct {
 	Container    string
 	Follow       bool
@@ -51,7 +53,7 @@ func (c *Client) StreamPodLogs(
 		return nil, err
 	}
 
-	logChan := make(chan LogLine, 100)
+	logChan := make(chan LogLine, logStreamBufferLines)
 
 	go pumpLogLines(ctx, stream, logChan)
 

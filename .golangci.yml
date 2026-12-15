@@ -89,7 +89,6 @@ linters:
       - path: internal/ui/panels/
         linters:
           - dupl
-          - mnd
           - cyclop
           - gocognit
       # K8s client methods follow similar patterns
@@ -97,7 +96,6 @@ linters:
         linters:
           - dupl
           - revive
-          - mnd
       # Internal packages don't need exported comments
       - path: internal/
         linters:
@@ -111,26 +109,18 @@ linters:
       - path: cmd/
         linters:
           - revive
-      # Utils have acceptable magic numbers for conversions
-      - path: internal/utils/
-        linters:
-          - mnd
-      # UI code has acceptable complexity and magic numbers
+      # UI code has acceptable complexity
       - path: internal/ui/
         linters:
-          - mnd
           - cyclop
           - gocognit
           - gocyclo
           - unparam
-      # Components use magic numbers for layout
-      - path: internal/ui/components/
-        linters:
-          - mnd
   settings:
     mnd:
       checks:
         - argument
+        - assign
         - case
         - condition
         - operation

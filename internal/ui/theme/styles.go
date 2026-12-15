@@ -6,6 +6,12 @@ import (
 	"github.com/Starlexxx/lazy-k8s/internal/config"
 )
 
+const (
+	detailLabelWidth = 15
+	modalPaddingX    = 2
+	modalPaddingY    = 1
+)
+
 type Styles struct {
 	Primary    lipgloss.Color
 	Secondary  lipgloss.Color
@@ -108,14 +114,11 @@ func NewStyles(cfg *config.ThemeConfig) *Styles {
 		Foreground(s.MutedColor)
 
 	s.Panel = lipgloss.NewStyle().
-		BorderStyle(lipgloss.RoundedBorder()).
+		Border(lipgloss.RoundedBorder()).
 		BorderForeground(s.Border).
 		Padding(0, 1)
 
-	s.PanelFocused = lipgloss.NewStyle().
-		BorderStyle(lipgloss.RoundedBorder()).
-		BorderForeground(s.Primary).
-		Padding(0, 1)
+	s.PanelFocused = s.Panel.BorderForeground(s.Primary)
 
 	s.PanelTitle = lipgloss.NewStyle().
 		Bold(true).
@@ -180,15 +183,15 @@ func NewStyles(cfg *config.ThemeConfig) *Styles {
 
 	s.DetailLabel = lipgloss.NewStyle().
 		Foreground(s.MutedColor).
-		Width(15)
+		Width(detailLabelWidth)
 
 	s.DetailValue = lipgloss.NewStyle().
 		Foreground(s.Text)
 
 	s.Modal = lipgloss.NewStyle().
-		BorderStyle(lipgloss.RoundedBorder()).
+		Border(lipgloss.RoundedBorder()).
 		BorderForeground(s.Primary).
-		Padding(1, 2)
+		Padding(modalPaddingY, modalPaddingX)
 
 	s.ModalTitle = lipgloss.NewStyle().
 		Bold(true).
@@ -196,7 +199,7 @@ func NewStyles(cfg *config.ThemeConfig) *Styles {
 		MarginBottom(1)
 
 	s.ModalButton = lipgloss.NewStyle().
-		Padding(0, 2).
+		Padding(0, modalPaddingX).
 		MarginRight(1)
 
 	s.Input = lipgloss.NewStyle().
