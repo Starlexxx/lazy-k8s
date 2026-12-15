@@ -3,12 +3,16 @@ package components
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
+	"github.com/Starlexxx/lazy-k8s/internal/utils"
 )
+
+const historyOperationWidth = 22
 
 // UndoRequestMsg is returned by the history viewer when the user
 // presses 'u' on an undoable operation entry.
@@ -69,14 +73,14 @@ func (h *HistoryViewer) Update(msg tea.Msg) (*HistoryViewer, tea.Cmd) {
 		h.cursor = max(len(records)-1, 0)
 		h.ensureVisible()
 	case "pgup", "ctrl+u":
-		h.cursor -= h.visibleHeight() / 2
+		h.cursor -= pageStep(h.visibleHeight())
 		if h.cursor < 0 {
 			h.cursor = 0
 		}
 
 		h.ensureVisible()
 	case "pgdown", "ctrl+d":
-		h.cursor += h.visibleHeight() / 2
+		h.cursor += pageStep(h.visibleHeight())
 		if h.cursor >= len(records) {
 			h.cursor = max(len(records)-1, 0)
 		}
@@ -97,10 +101,7 @@ func (h *HistoryViewer) Update(msg tea.Msg) (*HistoryViewer, tea.Cmd) {
 }
 
 func (h *HistoryViewer) visibleHeight() int {
-	// Title (1) + separator (1) + hint (1) + modal padding (~4)
-	const overhead = 7
-
-	return max(h.height-overhead, 1)
+	return visibleViewerRows(h.styles.Modal, h.height, false)
 }
 
 func (h *HistoryViewer) ensureVisible() {
@@ -118,6 +119,7 @@ func (h *HistoryViewer) ensureVisible() {
 func (h *HistoryViewer) View(width, height int) string {
 	h.width = width
 	h.height = height
+	layout := layoutViewer(h.styles.Modal, width, height)
 
 	records := h.store.Records()
 
@@ -136,7 +138,7 @@ func (h *HistoryViewer) View(width, height int) string {
 
 	b.WriteString(titleBar)
 	b.WriteString("\n")
-	b.WriteString(strings.Repeat("─", width-4))
+	b.WriteString(layout.separator)
 	b.WriteString("\n")
 
 	if len(records) == 0 {
@@ -146,21 +148,16 @@ func (h *HistoryViewer) View(width, height int) string {
 		vis := h.visibleHeight()
 		endIdx := min(h.offset+vis, len(records))
 
-		maxLineWidth := width - 8
-
 		for i := h.offset; i < endIdx; i++ {
-			line := h.renderRecord(records[i], i == h.cursor, maxLineWidth)
+			line := h.renderRecord(records[i], i == h.cursor, layout.markedLineWidth)
 			b.WriteString(line)
 			b.WriteString("\n")
 		}
 
-		h.renderScrollbar(&b, vis, width, len(records))
+		b.WriteString(layout.scrollbar(h.styles.Muted, h.offset, len(records), vis))
 	}
 
-	return h.styles.Modal.
-		Width(width - 4).
-		Height(height - 2).
-		Render(b.String())
+	return layout.modal.Render(b.String())
 }
 
 func (h *HistoryViewer) renderRecord(
@@ -168,7 +165,7 @@ func (h *HistoryViewer) renderRecord(
 	selected bool,
 	maxWidth int,
 ) string {
-	ts := rec.Timestamp.Format("15:04:05")
+	ts := rec.Timestamp.Format(time.TimeOnly)
 	label := operationLabel(rec.Type)
 
 	var undoTag string
@@ -179,13 +176,11 @@ func (h *HistoryViewer) renderRecord(
 	}
 
 	line := fmt.Sprintf(
-		"%s  %-22s  %s/%s%s",
-		ts, label, rec.Namespace, rec.Resource, undoTag,
+		"%s  %-*s  %s/%s%s",
+		ts, historyOperationWidth, label, rec.Namespace, rec.Resource, undoTag,
 	)
 
-	if len(line) > maxWidth {
-		line = line[:maxWidth-3] + "..."
-	}
+	line = utils.Truncate(line, maxWidth)
 
 	if selected {
 		return h.styles.ListItemFocused.Render("► " + line)
@@ -198,29 +193,6 @@ func (h *HistoryViewer) renderRecord(
 	return lipgloss.NewStyle().
 		Foreground(h.styles.Text).
 		Render("  " + line)
-}
-
-func (h *HistoryViewer) renderScrollbar(
-	b *strings.Builder,
-	visibleHeight, width, totalItems int,
-) {
-	if totalItems <= visibleHeight || width <= 12 {
-		return
-	}
-
-	scrollPos := float64(h.offset) / float64(totalItems-visibleHeight)
-	barWidth := width - 10
-
-	leftWidth := max(int(float64(barWidth)*scrollPos), 0)
-	leftWidth = min(leftWidth, barWidth)
-
-	rightWidth := max(barWidth-leftWidth-1, 0)
-
-	indicator := strings.Repeat("─", leftWidth) + "█" +
-		strings.Repeat("─", rightWidth)
-
-	b.WriteString("\n")
-	b.WriteString(h.styles.Muted.Render(indicator))
 }
 
 // SelectedRecord returns the record currently under the cursor.

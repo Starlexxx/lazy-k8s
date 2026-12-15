@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -17,7 +18,55 @@ import (
 	"github.com/Starlexxx/lazy-k8s/internal/ui/components"
 	"github.com/Starlexxx/lazy-k8s/internal/ui/panels"
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
+	"github.com/Starlexxx/lazy-k8s/internal/utils"
 )
+
+const (
+	testTerminalWidth     = 100
+	testTerminalHeight    = 30
+	wideTerminalWidth     = 120
+	wideTerminalHeight    = 40
+	compactTerminalWidth  = 80
+	compactTerminalHeight = 24
+)
+
+func wideTestWindow() tea.WindowSizeMsg {
+	return tea.WindowSizeMsg{Width: wideTerminalWidth, Height: wideTerminalHeight}
+}
+
+func getTestConfig() *config.Config {
+	return &config.Config{
+		Namespace: "default",
+		Theme: config.ThemeConfig{
+			PrimaryColor:    "#7aa2f7",
+			SecondaryColor:  "#9ece6a",
+			ErrorColor:      "#f7768e",
+			WarningColor:    "#e0af68",
+			BackgroundColor: "#1a1b26",
+			TextColor:       "#c0caf5",
+			BorderColor:     "#3b4261",
+		},
+		Keybindings: config.KeybindingsConfig{
+			Quit:      []string{"q", "ctrl+c"},
+			Help:      []string{"?"},
+			NextPanel: []string{"tab"},
+			PrevPanel: []string{"shift+tab"},
+			Up:        []string{"k", "up"},
+			Down:      []string{"j", "down"},
+			Search:    []string{"/"},
+		},
+		Defaults: config.DefaultsConfig{
+			Namespace:       "default",
+			LogLines:        config.DefaultLogLines,
+			FollowLogs:      true,
+			RefreshInterval: config.DefaultRefreshInterval,
+		},
+		Panels: config.PanelsConfig{
+			Visible: []string{"namespaces", "pods", "deployments"},
+			Layout:  "vertical",
+		},
+	}
+}
 
 // TestViewMode tests view mode constants.
 func TestViewMode(t *testing.T) {
@@ -120,52 +169,36 @@ func TestTeaKeyMsg(t *testing.T) {
 	}
 }
 
-// TestWindowSizeMsg tests tea.WindowSizeMsg.
 func TestWindowSizeMsg(t *testing.T) {
-	msg := tea.WindowSizeMsg{Width: 100, Height: 50}
+	m := createTestModel()
+	size := wideTestWindow()
+	m.Update(size)
 
-	if msg.Width != 100 {
-		t.Errorf("Width = %d, want 100", msg.Width)
+	if m.width != size.Width || m.height != size.Height {
+		t.Errorf("window size = %dx%d, want %dx%d", m.width, m.height, size.Width, size.Height)
+	}
+}
+
+func TestNumberKeysSelectPanels(t *testing.T) {
+	const shortcuts = "123456789"
+
+	m := createTestModel()
+	for len(m.panels) < len(shortcuts) {
+		m.panels = append(m.panels, panels.NewPodsPanel(m.k8sClient, m.styles))
 	}
 
-	if msg.Height != 50 {
-		t.Errorf("Height = %d, want 50", msg.Height)
+	for i, shortcut := range shortcuts {
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{shortcut}})
+
+		if m.activePanelIdx != i || !m.panels[i].IsFocused() {
+			t.Errorf("key %c: active panel %d, want focus on %d", shortcut, m.activePanelIdx, i)
+		}
 	}
 }
 
 // TestConfigStructs tests config struct initialization.
 func TestConfigStructs(t *testing.T) {
-	cfg := &config.Config{
-		Namespace: "default",
-		Theme: config.ThemeConfig{
-			PrimaryColor:    "#7aa2f7",
-			SecondaryColor:  "#9ece6a",
-			ErrorColor:      "#f7768e",
-			WarningColor:    "#e0af68",
-			BackgroundColor: "#1a1b26",
-			TextColor:       "#c0caf5",
-			BorderColor:     "#3b4261",
-		},
-		Keybindings: config.KeybindingsConfig{
-			Quit:      []string{"q", "ctrl+c"},
-			Help:      []string{"?"},
-			NextPanel: []string{"tab"},
-			PrevPanel: []string{"shift+tab"},
-			Up:        []string{"k", "up"},
-			Down:      []string{"j", "down"},
-			Search:    []string{"/"},
-		},
-		Defaults: config.DefaultsConfig{
-			Namespace:       "default",
-			LogLines:        100,
-			FollowLogs:      true,
-			RefreshInterval: 5,
-		},
-		Panels: config.PanelsConfig{
-			Visible: []string{"namespaces", "pods", "deployments"},
-			Layout:  "vertical",
-		},
-	}
+	cfg := getTestConfig()
 
 	if cfg.Namespace != "default" {
 		t.Errorf("Namespace = %q, want %q", cfg.Namespace, "default")
@@ -224,94 +257,41 @@ func TestRenderSwitchViewLogic(t *testing.T) {
 	}
 }
 
-// TestSwitchViewScrolling tests the scroll window calculation for long lists.
 func TestSwitchViewScrolling(t *testing.T) {
-	tests := []struct {
-		name          string
-		itemCount     int
-		maxVisible    int
-		selectedIdx   int
-		expectedStart int
-		expectedEnd   int
-		hasItemsAbove bool
-		hasItemsBelow bool
+	const viewportHeight = 22
+
+	for _, tt := range []struct {
+		name                            string
+		itemCount, selected, start, end int
 	}{
-		{
-			name:          "small list fits entirely",
-			itemCount:     5,
-			maxVisible:    10,
-			selectedIdx:   2,
-			expectedStart: 0,
-			expectedEnd:   5,
-			hasItemsAbove: false,
-			hasItemsBelow: false,
-		},
-		{
-			name:          "large list selection at top",
-			itemCount:     20,
-			maxVisible:    10,
-			selectedIdx:   0,
-			expectedStart: 0,
-			expectedEnd:   10,
-			hasItemsAbove: false,
-			hasItemsBelow: true,
-		},
-		{
-			name:          "large list selection at bottom",
-			itemCount:     20,
-			maxVisible:    10,
-			selectedIdx:   19,
-			expectedStart: 10,
-			expectedEnd:   20,
-			hasItemsAbove: true,
-			hasItemsBelow: false,
-		},
-		{
-			name:          "large list selection in middle",
-			itemCount:     20,
-			maxVisible:    10,
-			selectedIdx:   10,
-			expectedStart: 5,
-			expectedEnd:   15,
-			hasItemsAbove: true,
-			hasItemsBelow: true,
-		},
-	}
-
-	for _, tt := range tests {
+		{"small list fits entirely", 5, 2, 0, 5},
+		{"large list selection at top", 20, 0, 0, 10},
+		{"large list selection at bottom", 20, 19, 10, 20},
+		{"large list selection in middle", 20, 10, 5, 15},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			// Simulate the scroll calculation from renderSwitchView
-			startIdx := 0
-			endIdx := tt.itemCount
+			m := createTestModel()
+			m.viewMode = ViewContextSwitch
+			m.height = viewportHeight
+			m.selectIdx = tt.selected
 
-			if tt.itemCount > tt.maxVisible {
-				halfVisible := tt.maxVisible / 2
-				startIdx = max(tt.selectedIdx-halfVisible, 0)
+			for i := range tt.itemCount {
+				m.switchFiltered = append(m.switchFiltered, fmt.Sprintf("context-%02d", i))
+			}
 
-				endIdx = startIdx + tt.maxVisible
-				if endIdx > tt.itemCount {
-					endIdx = tt.itemCount
-					startIdx = max(endIdx-tt.maxVisible, 0)
+			view := m.View()
+			for i, item := range m.switchFiltered {
+				want := i >= tt.start && i < tt.end
+				if strings.Contains(view, item) != want {
+					t.Errorf("expected %s visibility %v, got:\n%s", item, want, view)
 				}
 			}
 
-			if startIdx != tt.expectedStart {
-				t.Errorf("startIdx = %d, want %d", startIdx, tt.expectedStart)
-			}
+			hasAbove := strings.Contains(view, "  ↑ ")
+			hasBelow := strings.Contains(view, "  ↓ ")
 
-			if endIdx != tt.expectedEnd {
-				t.Errorf("endIdx = %d, want %d", endIdx, tt.expectedEnd)
-			}
-
-			hasAbove := startIdx > 0
-			hasBelow := endIdx < tt.itemCount
-
-			if hasAbove != tt.hasItemsAbove {
-				t.Errorf("hasItemsAbove = %v, want %v", hasAbove, tt.hasItemsAbove)
-			}
-
-			if hasBelow != tt.hasItemsBelow {
-				t.Errorf("hasItemsBelow = %v, want %v", hasBelow, tt.hasItemsBelow)
+			if hasAbove != (tt.start > 0) || hasBelow != (tt.end < tt.itemCount) {
+				t.Errorf("unexpected scroll indicators:\n%s", view)
 			}
 		})
 	}
@@ -755,15 +735,7 @@ func TestMockK8sClientMethods(t *testing.T) {
 
 // TestDiffLoadedMsg tests that diffLoadedMsg sets ViewDiff mode.
 func TestDiffLoadedMsg(t *testing.T) {
-	styles := theme.NewStyles(&config.ThemeConfig{
-		PrimaryColor:    "#7aa2f7",
-		SecondaryColor:  "#9ece6a",
-		ErrorColor:      "#f7768e",
-		WarningColor:    "#e0af68",
-		BackgroundColor: "#1a1b26",
-		TextColor:       "#c0caf5",
-		BorderColor:     "#3b4261",
-	})
+	styles := theme.NewStyles(&getTestConfig().Theme)
 	keys := theme.NewKeyMap()
 
 	m := &Model{
@@ -771,8 +743,8 @@ func TestDiffLoadedMsg(t *testing.T) {
 		keys:     keys,
 		viewMode: ViewNormal,
 		diffView: components.NewDiffViewer(styles),
-		width:    80,
-		height:   24,
+		width:    compactTerminalWidth,
+		height:   compactTerminalHeight,
 	}
 
 	msg := diffLoadedMsg{
@@ -798,15 +770,7 @@ func TestDiffLoadedMsg(t *testing.T) {
 
 // TestViewDiffEscReturnsToNormal tests Esc in ViewDiff returns to Normal.
 func TestViewDiffEscReturnsToNormal(t *testing.T) {
-	styles := theme.NewStyles(&config.ThemeConfig{
-		PrimaryColor:    "#7aa2f7",
-		SecondaryColor:  "#9ece6a",
-		ErrorColor:      "#f7768e",
-		WarningColor:    "#e0af68",
-		BackgroundColor: "#1a1b26",
-		TextColor:       "#c0caf5",
-		BorderColor:     "#3b4261",
-	})
+	styles := theme.NewStyles(&getTestConfig().Theme)
 	keys := theme.NewKeyMap()
 
 	m := &Model{
@@ -814,8 +778,8 @@ func TestViewDiffEscReturnsToNormal(t *testing.T) {
 		keys:     keys,
 		viewMode: ViewDiff,
 		diffView: components.NewDiffViewer(styles),
-		width:    80,
-		height:   24,
+		width:    compactTerminalWidth,
+		height:   compactTerminalHeight,
 	}
 
 	msg := tea.KeyMsg{Type: tea.KeyEsc}
@@ -837,15 +801,7 @@ func TestViewDiffEscReturnsToNormal(t *testing.T) {
 // TestViewDiffScrollDelegation tests that key input in ViewDiff
 // is forwarded to the DiffViewer component.
 func TestViewDiffScrollDelegation(t *testing.T) {
-	styles := theme.NewStyles(&config.ThemeConfig{
-		PrimaryColor:    "#7aa2f7",
-		SecondaryColor:  "#9ece6a",
-		ErrorColor:      "#f7768e",
-		WarningColor:    "#e0af68",
-		BackgroundColor: "#1a1b26",
-		TextColor:       "#c0caf5",
-		BorderColor:     "#3b4261",
-	})
+	styles := theme.NewStyles(&getTestConfig().Theme)
 	keys := theme.NewKeyMap()
 
 	diffView := components.NewDiffViewer(styles)
@@ -856,8 +812,8 @@ func TestViewDiffScrollDelegation(t *testing.T) {
 		keys:     keys,
 		viewMode: ViewDiff,
 		diffView: diffView,
-		width:    80,
-		height:   24,
+		width:    compactTerminalWidth,
+		height:   compactTerminalHeight,
 	}
 
 	// Send a 'j' key — should be delegated to diffView
@@ -885,15 +841,7 @@ func TestLoadRevisionDiffLessThanTwoRevisions(t *testing.T) {
 
 	client := k8s.NewTestClient(fakeClientset)
 
-	styles := theme.NewStyles(&config.ThemeConfig{
-		PrimaryColor:    "#7aa2f7",
-		SecondaryColor:  "#9ece6a",
-		ErrorColor:      "#f7768e",
-		WarningColor:    "#e0af68",
-		BackgroundColor: "#1a1b26",
-		TextColor:       "#c0caf5",
-		BorderColor:     "#3b4261",
-	})
+	styles := theme.NewStyles(&getTestConfig().Theme)
 	keys := theme.NewKeyMap()
 
 	m := &Model{
@@ -1051,15 +999,7 @@ func TestLoadRevisionDiffWithRevisions(t *testing.T) {
 	fakeClientset := fake.NewSimpleClientset(deploy, rs1, rs2)
 	client := k8s.NewTestClient(fakeClientset)
 
-	styles := theme.NewStyles(&config.ThemeConfig{
-		PrimaryColor:    "#7aa2f7",
-		SecondaryColor:  "#9ece6a",
-		ErrorColor:      "#f7768e",
-		WarningColor:    "#e0af68",
-		BackgroundColor: "#1a1b26",
-		TextColor:       "#c0caf5",
-		BorderColor:     "#3b4261",
-	})
+	styles := theme.NewStyles(&getTestConfig().Theme)
 	keys := theme.NewKeyMap()
 
 	m := &Model{
@@ -1110,15 +1050,7 @@ func TestLoadRevisionDiffWithRevisions(t *testing.T) {
 
 // createTestModel builds a minimal Model with real panels for global search tests.
 func createTestModel() *Model {
-	styles := theme.NewStyles(&config.ThemeConfig{
-		PrimaryColor:    "#7aa2f7",
-		SecondaryColor:  "#9ece6a",
-		ErrorColor:      "#f7768e",
-		WarningColor:    "#e0af68",
-		BackgroundColor: "#1a1b26",
-		TextColor:       "#c0caf5",
-		BorderColor:     "#3b4261",
-	})
+	styles := theme.NewStyles(&getTestConfig().Theme)
 	keys := theme.NewKeyMap()
 	fakeClientset := fake.NewSimpleClientset()
 	client := k8s.NewTestClient(fakeClientset)
@@ -1139,8 +1071,45 @@ func createTestModel() *Model {
 		historyView:  components.NewHistoryViewer(styles, historyStore),
 		panels:       []panels.Panel{podsPanel, deploysPanel},
 		portForwards: make(map[string]*k8s.PortForwarder),
-		width:        100,
-		height:       30,
+		width:        testTerminalWidth,
+		height:       testTerminalHeight,
+	}
+}
+
+func TestMetricsUpdateReachesPodAndNodePanels(t *testing.T) {
+	m := createTestModel()
+	client := k8s.NewTestClient(fake.NewSimpleClientset(
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"}},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker"}},
+	))
+	pods := panels.NewPodsPanel(client, m.styles)
+	nodes := panels.NewNodesPanel(client, m.styles)
+	m.panels = []panels.Panel{pods, nodes}
+
+	for _, panel := range m.panels {
+		panel.SetSize(wideTerminalWidth, m.height)
+		m.Update(panel.Refresh()())
+	}
+
+	m.Update(panels.MetricsMsg{
+		Pods:  map[string]k8s.PodMetrics{"default/web": {CPU: 125, Memory: 64 * utils.MB}},
+		Nodes: map[string]k8s.NodeMetrics{"worker": {CPU: 750, Memory: 512 * utils.MB}},
+	})
+
+	if view := pods.View(); !strings.Contains(view, "125m") || !strings.Contains(view, "64Mi") {
+		t.Errorf("missing pod metrics:\n%s", view)
+	}
+
+	if view := nodes.View(); !strings.Contains(view, "750m") || !strings.Contains(view, "512Mi") {
+		t.Errorf("missing node metrics:\n%s", view)
+	}
+
+	m.Update(panels.MetricsMsg{})
+
+	for _, panel := range m.panels {
+		if strings.Contains(panel.View(), "CPU") {
+			t.Errorf("%s still shows metrics after an empty update", panel.Title())
+		}
 	}
 }
 
@@ -1430,11 +1399,41 @@ func TestRenderGlobalSearchViewNoMatch(t *testing.T) {
 	}
 }
 
+func TestGlobalSearchResultColumns(t *testing.T) {
+	m := createTestModel()
+	m.viewMode = ViewGlobalSearch
+	m.globalSearchResults = []panels.SearchResult{
+		{
+			Name:      strings.Repeat("x", wideTerminalWidth),
+			Namespace: "production-east",
+			Status:    "terminating",
+			Kind:      "Pods",
+		},
+	}
+
+	for _, tt := range []struct {
+		width             int
+		namespace, status string
+	}{
+		{compactTerminalWidth, "produc..", "termin.."},
+		{wideTerminalWidth, "production..", "terminat.."},
+	} {
+		m.width = tt.width
+		view := m.View()
+
+		for _, want := range []string{"x...", tt.namespace, tt.status} {
+			if !strings.Contains(view, want) {
+				t.Errorf("width %d: missing %q in result:\n%s", tt.width, want, view)
+			}
+		}
+	}
+}
+
 // TestRenderGlobalSearchSmallTerminal tests rendering at small dimensions.
 func TestRenderGlobalSearchSmallTerminal(t *testing.T) {
 	m := createTestModel()
-	m.width = 40
-	m.height = 12
+	m.width = compactTerminalWidth / 2
+	m.height = compactTerminalHeight / 2
 	m.viewMode = ViewGlobalSearch
 	m.globalSearchResults = []panels.SearchResult{
 		{
@@ -1454,14 +1453,13 @@ func TestRenderGlobalSearchSmallTerminal(t *testing.T) {
 // TestRenderGlobalSearchScrollbar tests scrollbar appears for many results.
 func TestRenderGlobalSearchScrollbar(t *testing.T) {
 	m := createTestModel()
-	m.width = 100
-	m.height = 15
+	m.height = testTerminalHeight / 2
 	m.viewMode = ViewGlobalSearch
 
 	// Create enough results to require scrolling
 	var results []panels.SearchResult
 
-	for i := range 30 {
+	for i := range testTerminalHeight {
 		results = append(results, panels.SearchResult{
 			Name:      "pod-" + strings.Repeat("x", i),
 			Namespace: "default",

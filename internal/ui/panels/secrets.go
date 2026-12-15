@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	corev1 "k8s.io/api/core/v1"
 
@@ -40,16 +39,7 @@ func (p *SecretsPanel) Init() tea.Cmd {
 func (p *SecretsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		}
+		p.handleNavigation(msg, len(p.filtered))
 
 	case secretsLoadedMsg:
 		p.secrets = msg.secrets
@@ -67,77 +57,33 @@ func (p *SecretsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *SecretsPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		secret := p.filtered[i]
-		line := p.renderSecretLine(secret, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderSecretLine, nil)
 }
 
-func (p *SecretsPanel) renderSecretLine(secret corev1.Secret, selected bool) string {
-	secretType := utils.Truncate(string(secret.Type), 12)
+func (p *SecretsPanel) renderSecretLine(secret *corev1.Secret, line string) string {
+	const (
+		typeAndAgeReserve  = 30
+		typeWidth          = 12
+		compactTypeReserve = typeWidth + compactSuffixMargins
+	)
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	secretType := utils.Truncate(string(secret.Type), typeWidth)
 
-	if p.width > 80 {
-		reserved := 30
-		if p.width > 120 && p.allNs {
-			reserved += 16
-		}
+	if p.wide() {
+		nameW := p.namespacedNameWidth(typeAndAgeReserve)
 
-		nameW := max(p.width-reserved, 10)
-
-		line += utils.PadRight(
-			utils.Truncate(secret.Name, nameW), nameW,
-		)
-		line += " " + utils.PadRight(secretType, 12)
+		line += cell(secret.Name, nameW)
+		line += columnGap + utils.PadRight(secretType, typeWidth)
 
 		age := utils.FormatAgeFromMeta(secret.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
-
-		if p.width > 120 && p.allNs {
-			line += " " + utils.Truncate(secret.Namespace, 15)
-		}
+		line += columnGap + utils.PadRight(age, ageWidth)
+		line += p.namespaceColumn(secret.Namespace)
 	} else {
-		name := utils.Truncate(secret.Name, p.width-15)
-		line += name
-		line = utils.PadRight(line, p.width-14)
-		line += " " + secretType
+		line = p.compactName(line, secret.Name, compactTypeReserve)
+		line += columnGap + secretType
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *SecretsPanel) DetailView(width, height int) string {
@@ -284,12 +230,7 @@ func (p *SecretsPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *SecretsPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.secrets,
-		p.filter,
-		func(s corev1.Secret) string { return s.Name },
-		&p.cursor,
-	)
+	p.filtered = filterByName(p.secrets, p.filter, (*corev1.Secret).GetName, &p.cursor)
 }
 
 func (p *SecretsPanel) SetFilter(query string) {

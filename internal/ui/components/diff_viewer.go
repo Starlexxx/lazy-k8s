@@ -1,7 +1,6 @@
 package components
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -10,6 +9,7 @@ import (
 	"github.com/sergi/go-diff/diffmatchpatch"
 
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
+	"github.com/Starlexxx/lazy-k8s/internal/utils"
 )
 
 // DiffLineType categorizes a line in a unified diff view.
@@ -46,18 +46,9 @@ type DiffViewer struct {
 
 // NewDiffViewer creates a DiffViewer with search text input pre-configured.
 func NewDiffViewer(styles *theme.Styles) *DiffViewer {
-	ti := textinput.New()
-	ti.Placeholder = "search..."
-	ti.CharLimit = 100
-	ti.Width = 30
-	ti.Prompt = "/ "
-	ti.PromptStyle = lipgloss.NewStyle().Foreground(styles.Primary)
-	ti.TextStyle = lipgloss.NewStyle().Foreground(styles.Text)
-	ti.PlaceholderStyle = lipgloss.NewStyle().Foreground(styles.MutedColor)
-
 	return &DiffViewer{
 		styles:      styles,
-		searchInput: ti,
+		searchInput: newViewerSearch(styles),
 		matchLines:  make([]int, 0),
 	}
 }
@@ -190,12 +181,12 @@ func (d *DiffViewer) handleNormalKey(msg tea.KeyMsg) (*DiffViewer, tea.Cmd) {
 	case "G":
 		d.offset = d.maxOffset()
 	case "pgup", "ctrl+u":
-		d.offset -= d.height / 2
+		d.offset -= pageStep(d.height)
 		if d.offset < 0 {
 			d.offset = 0
 		}
 	case "pgdown", "ctrl+d":
-		d.offset += d.height / 2
+		d.offset += pageStep(d.height)
 		if d.offset > d.maxOffset() {
 			d.offset = d.maxOffset()
 		}
@@ -214,16 +205,9 @@ func (d *DiffViewer) maxOffset() int {
 }
 
 func (d *DiffViewer) visibleHeight() int {
-	h := d.height - 7
-	if d.searchActive || (d.searchQuery != "" && len(d.matchLines) > 0) {
-		h--
-	}
+	showSearch := d.searchActive || (d.searchQuery != "" && len(d.matchLines) > 0)
 
-	if h < 1 {
-		h = 1
-	}
-
-	return h
+	return visibleViewerRows(d.styles.Modal, d.height, showSearch)
 }
 
 func (d *DiffViewer) performSearch() {
@@ -245,6 +229,7 @@ func (d *DiffViewer) performSearch() {
 func (d *DiffViewer) View(width, height int) string {
 	d.width = width
 	d.height = height
+	layout := layoutViewer(d.styles.Modal, width, height)
 
 	var b strings.Builder
 
@@ -264,51 +249,37 @@ func (d *DiffViewer) View(width, height int) string {
 	b.WriteString("\n")
 
 	if d.searchActive {
-		d.searchInput.Width = width - 10
+		d.searchInput.Width = layout.controlWidth
 		b.WriteString(d.searchInput.View())
 		b.WriteString("\n")
 	} else if d.searchQuery != "" && len(d.matchLines) > 0 {
-		matchInfo := lipgloss.NewStyle().Foreground(d.styles.Primary).Render(
-			fmt.Sprintf(
-				" [%s] %d/%d matches",
-				d.searchQuery,
-				d.matchIndex+1,
-				len(d.matchLines),
-			),
-		)
+		label := matchLabel(d.searchQuery, d.matchIndex, len(d.matchLines))
+		matchInfo := lipgloss.NewStyle().Foreground(d.styles.Primary).Render(label)
 		b.WriteString(matchInfo)
 		b.WriteString("\n")
 	}
 
-	b.WriteString(strings.Repeat("─", width-4))
+	b.WriteString(layout.separator)
 	b.WriteString("\n")
 
 	visibleHeight := d.visibleHeight()
 
 	endIdx := min(d.offset+visibleHeight, len(d.lines))
 
-	maxLineWidth := width - 8
-
 	for i := d.offset; i < endIdx; i++ {
 		line := d.lines[i]
-		rendered := d.renderDiffLine(line, maxLineWidth, i)
+		rendered := d.renderDiffLine(line, layout.markedLineWidth, i)
 		b.WriteString(rendered)
 		b.WriteString("\n")
 	}
 
-	d.renderScrollbar(&b, visibleHeight, width)
+	b.WriteString(layout.scrollbar(d.styles.Muted, d.offset, len(d.lines), visibleHeight))
 
-	return d.styles.Modal.
-		Width(width - 4).
-		Height(height - 2).
-		Render(b.String())
+	return layout.modal.Render(b.String())
 }
 
 func (d *DiffViewer) renderDiffLine(line DiffLine, maxWidth, lineIdx int) string {
-	text := line.Text
-	if len(text) > maxWidth {
-		text = text[:maxWidth-3] + "..."
-	}
+	text := utils.Truncate(line.Text, maxWidth)
 
 	var prefix string
 
@@ -344,28 +315,6 @@ func (d *DiffViewer) renderDiffLine(line DiffLine, maxWidth, lineIdx int) string
 	}
 
 	return rendered
-}
-
-func (d *DiffViewer) renderScrollbar(b *strings.Builder, visibleHeight, width int) {
-	if len(d.lines) <= visibleHeight || width <= 12 {
-		return
-	}
-
-	scrollPos := float64(d.offset) / float64(len(d.lines)-visibleHeight)
-	barWidth := width - 10
-
-	leftWidth := max(int(float64(barWidth)*scrollPos), 0)
-
-	if leftWidth > barWidth {
-		leftWidth = barWidth
-	}
-
-	rightWidth := max(barWidth-leftWidth-1, 0)
-
-	indicator := strings.Repeat("─", leftWidth) + "█" + strings.Repeat("─", rightWidth)
-
-	b.WriteString("\n")
-	b.WriteString(d.styles.Muted.Render(indicator))
 }
 
 func (d *DiffViewer) isCurrentMatch(lineIdx int) bool {

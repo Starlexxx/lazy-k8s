@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -115,7 +116,7 @@ func GetCronJobLastSchedule(cj *batchv1.CronJob) string {
 		return "Never"
 	}
 
-	return cj.Status.LastScheduleTime.Format("2006-01-02 15:04:05")
+	return cj.Status.LastScheduleTime.Format(time.DateTime)
 }
 
 func GetCronJobActiveJobs(cj *batchv1.CronJob) int {

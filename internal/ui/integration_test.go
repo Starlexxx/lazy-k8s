@@ -17,7 +17,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Starlexxx/lazy-k8s/internal/config"
 	"github.com/Starlexxx/lazy-k8s/internal/k8s"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -37,42 +36,6 @@ func getTestK8sClient(t *testing.T) *k8s.Client {
 		t.Fatalf("Failed to create k8s client: %v", err)
 	}
 	return client
-}
-
-// getTestConfig returns a minimal config for testing.
-// Uses Tokyo Night theme colors matching the default config.
-func getTestConfig() *config.Config {
-	return &config.Config{
-		Namespace: "default",
-		Theme: config.ThemeConfig{
-			PrimaryColor:    "#7aa2f7",
-			SecondaryColor:  "#9ece6a",
-			ErrorColor:      "#f7768e",
-			WarningColor:    "#e0af68",
-			BackgroundColor: "#1a1b26",
-			TextColor:       "#c0caf5",
-			BorderColor:     "#3b4261",
-		},
-		Keybindings: config.KeybindingsConfig{
-			Quit:      []string{"q", "ctrl+c"},
-			Help:      []string{"?"},
-			NextPanel: []string{"tab"},
-			PrevPanel: []string{"shift+tab"},
-			Up:        []string{"k", "up"},
-			Down:      []string{"j", "down"},
-			Search:    []string{"/"},
-		},
-		Defaults: config.DefaultsConfig{
-			Namespace:       "default",
-			LogLines:        100,
-			FollowLogs:      true,
-			RefreshInterval: 5,
-		},
-		Panels: config.PanelsConfig{
-			Visible: []string{"namespaces", "pods", "deployments"},
-			Layout:  "vertical",
-		},
-	}
 }
 
 func TestIntegration_NewModel(t *testing.T) {
@@ -110,8 +73,8 @@ func TestIntegration_ModelView(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	model.width = 120
-	model.height = 40
+	model.width = wideTerminalWidth
+	model.height = wideTerminalHeight
 
 	view := model.View()
 
@@ -129,14 +92,14 @@ func TestIntegration_ModelViewWithSize(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	newModel, _ := model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	newModel, _ := model.Update(wideTestWindow())
 	m := newModel.(*Model)
 
-	if m.width != 120 {
-		t.Errorf("Width = %d, want 120", m.width)
+	if m.width != wideTerminalWidth {
+		t.Errorf("Width = %d, want %d", m.width, wideTerminalWidth)
 	}
-	if m.height != 40 {
-		t.Errorf("Height = %d, want 40", m.height)
+	if m.height != wideTerminalHeight {
+		t.Errorf("Height = %d, want %d", m.height, wideTerminalHeight)
 	}
 
 	view := m.View()
@@ -150,7 +113,7 @@ func TestIntegration_PanelNavigation(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	model.Update(wideTestWindow())
 
 	if model.activePanelIdx != 0 {
 		t.Errorf("Initial activePanelIdx = %d, want 0", model.activePanelIdx)
@@ -181,7 +144,7 @@ func TestIntegration_HelpView(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	model.Update(wideTestWindow())
 
 	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
 	m := newModel.(*Model)
@@ -208,7 +171,7 @@ func TestIntegration_ContextSwitch(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	model.Update(wideTestWindow())
 
 	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
 	m := newModel.(*Model)
@@ -241,7 +204,7 @@ func TestIntegration_NamespaceSwitch(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	model.Update(wideTestWindow())
 
 	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
 	m := newModel.(*Model)
@@ -280,7 +243,7 @@ func TestIntegration_SelectNamespace(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	model.Update(wideTestWindow())
 
 	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
 	m := newModel.(*Model)
@@ -319,7 +282,7 @@ func TestIntegration_SearchMode(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	model.Update(wideTestWindow())
 
 	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
 	m := newModel.(*Model)
@@ -341,7 +304,7 @@ func TestIntegration_AllNamespacesToggle(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	model.Update(wideTestWindow())
 
 	if model.showAllNs {
 		t.Error("showAllNs should be false initially")
@@ -368,7 +331,7 @@ func TestIntegration_PanelSelect(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	model.Update(wideTestWindow())
 
 	// Number keys select panels (1-indexed in UI, 0-indexed internally)
 	newModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
@@ -398,8 +361,8 @@ func TestIntegration_RenderNormalView(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	model.width = 120
-	model.height = 40
+	model.width = wideTerminalWidth
+	model.height = wideTerminalHeight
 
 	view := model.renderNormalView()
 
@@ -421,7 +384,7 @@ func TestIntegration_QuitCommand(t *testing.T) {
 	cfg := getTestConfig()
 	model := NewModel(client, cfg)
 
-	model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	model.Update(wideTestWindow())
 
 	_, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
 

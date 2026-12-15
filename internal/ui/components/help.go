@@ -8,6 +8,12 @@ import (
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
 )
 
+const (
+	helpColumnWidth       = 35
+	helpKeyWidth          = 12
+	helpHorizontalMargins = 4
+)
+
 type Help struct {
 	styles *theme.Styles
 	keys   *theme.KeyMap
@@ -92,23 +98,20 @@ func (h *Help) View(width, height int) string {
 	descStyle := h.styles.StatusValue
 	sectionStyle := lipgloss.NewStyle().
 		MarginBottom(1).
-		Width(35)
+		Width(helpColumnWidth)
 
 	var leftCol, rightCol strings.Builder
 
+	columns := []*strings.Builder{&leftCol, &rightCol}
+
 	for i, section := range sections {
-		var col *strings.Builder
-		if i%2 == 0 {
-			col = &leftCol
-		} else {
-			col = &rightCol
-		}
+		col := columns[i%len(columns)]
 
 		col.WriteString(h.styles.DetailTitle.Render(section.title))
 		col.WriteString("\n")
 
 		for _, binding := range section.bindings {
-			key := keyStyle.Width(12).Render(binding.key)
+			key := keyStyle.Width(helpKeyWidth).Render(binding.key)
 			desc := descStyle.Render(binding.desc)
 			col.WriteString("  " + key + desc + "\n")
 		}
@@ -124,9 +127,10 @@ func (h *Help) View(width, height int) string {
 	b.WriteString("\n")
 	b.WriteString(h.styles.Muted.Render("Press ? or Esc to close"))
 
+	frameWidth, frameHeight := h.styles.Modal.GetFrameSize()
 	content := h.styles.Modal.
-		Width(width - 10).
-		MaxHeight(height - 4).
+		Width(width - frameWidth - helpHorizontalMargins).
+		MaxHeight(height - frameHeight).
 		Render(b.String())
 
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, content)

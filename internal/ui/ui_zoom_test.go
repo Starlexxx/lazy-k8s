@@ -8,7 +8,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/Starlexxx/lazy-k8s/internal/config"
 	"github.com/Starlexxx/lazy-k8s/internal/k8s"
 	"github.com/Starlexxx/lazy-k8s/internal/ui/panels"
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
@@ -26,37 +25,7 @@ func createZoomTestModel() *Model {
 	)
 
 	client := k8s.NewTestClient(fakeClientset)
-	cfg := &config.Config{
-		Namespace: "default",
-		Theme: config.ThemeConfig{
-			PrimaryColor:    "#7aa2f7",
-			SecondaryColor:  "#9ece6a",
-			ErrorColor:      "#f7768e",
-			WarningColor:    "#e0af68",
-			BackgroundColor: "#1a1b26",
-			TextColor:       "#c0caf5",
-			BorderColor:     "#3b4261",
-		},
-		Keybindings: config.KeybindingsConfig{
-			Quit:      []string{"q", "ctrl+c"},
-			Help:      []string{"?"},
-			NextPanel: []string{"tab"},
-			PrevPanel: []string{"shift+tab"},
-			Up:        []string{"k", "up"},
-			Down:      []string{"j", "down"},
-			Search:    []string{"/"},
-		},
-		Defaults: config.DefaultsConfig{
-			Namespace:       "default",
-			LogLines:        100,
-			FollowLogs:      true,
-			RefreshInterval: 5,
-		},
-		Panels: config.PanelsConfig{
-			Visible: []string{"namespaces", "pods", "deployments"},
-			Layout:  "vertical",
-		},
-	}
+	cfg := getTestConfig()
 
 	styles := theme.NewStyles(&cfg.Theme)
 	keys := theme.NewKeyMap()
@@ -68,8 +37,8 @@ func createZoomTestModel() *Model {
 		keys:         keys,
 		viewMode:     ViewNormal,
 		portForwards: make(map[string]*k8s.PortForwarder),
-		width:        120,
-		height:       40,
+		width:        wideTerminalWidth,
+		height:       wideTerminalHeight,
 	}
 
 	m.panels = []panels.Panel{

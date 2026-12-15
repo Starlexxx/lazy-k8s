@@ -18,16 +18,7 @@ type KeyMap struct {
 	Back      key.Binding
 	Zoom      key.Binding
 
-	// Panels (number keys)
-	Panel1 key.Binding
-	Panel2 key.Binding
-	Panel3 key.Binding
-	Panel4 key.Binding
-	Panel5 key.Binding
-	Panel6 key.Binding
-	Panel7 key.Binding
-	Panel8 key.Binding
-	Panel9 key.Binding
+	Panels []key.Binding
 
 	// Actions
 	Quit         key.Binding
@@ -57,6 +48,14 @@ type KeyMap struct {
 }
 
 func NewKeyMap() *KeyMap {
+	const shortcuts = "123456789"
+
+	panels := make([]key.Binding, len(shortcuts))
+	for i, shortcut := range shortcuts {
+		label := string(shortcut)
+		panels[i] = key.NewBinding(key.WithKeys(label), key.WithHelp(label, "panel "+label))
+	}
+
 	return &KeyMap{
 		Up: key.NewBinding(
 			key.WithKeys("k", "up"),
@@ -103,15 +102,7 @@ func NewKeyMap() *KeyMap {
 			key.WithHelp("z", "zoom panel"),
 		),
 
-		Panel1: key.NewBinding(key.WithKeys("1"), key.WithHelp("1", "panel 1")),
-		Panel2: key.NewBinding(key.WithKeys("2"), key.WithHelp("2", "panel 2")),
-		Panel3: key.NewBinding(key.WithKeys("3"), key.WithHelp("3", "panel 3")),
-		Panel4: key.NewBinding(key.WithKeys("4"), key.WithHelp("4", "panel 4")),
-		Panel5: key.NewBinding(key.WithKeys("5"), key.WithHelp("5", "panel 5")),
-		Panel6: key.NewBinding(key.WithKeys("6"), key.WithHelp("6", "panel 6")),
-		Panel7: key.NewBinding(key.WithKeys("7"), key.WithHelp("7", "panel 7")),
-		Panel8: key.NewBinding(key.WithKeys("8"), key.WithHelp("8", "panel 8")),
-		Panel9: key.NewBinding(key.WithKeys("9"), key.WithHelp("9", "panel 9")),
+		Panels: panels,
 
 		Quit: key.NewBinding(
 			key.WithKeys("q", "ctrl+c"),

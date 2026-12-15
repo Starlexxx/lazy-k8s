@@ -67,7 +67,7 @@ func TestDeploymentsPanel_VKeyCursorOutOfRange(t *testing.T) {
 
 	panel.deployments = []appsv1.Deployment{testDeployment()}
 	panel.filtered = panel.deployments
-	panel.cursor = 5
+	panel.cursor = len(panel.filtered)
 
 	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'V'}}
 	_, cmd := panel.Update(msg)
@@ -86,7 +86,7 @@ func TestDeploymentsPanel_DetailViewContainsVersionDiff(t *testing.T) {
 	panel.filtered = panel.deployments
 	panel.cursor = 0
 
-	detail := panel.DetailView(80, 40)
+	detail := panel.DetailView(maxCompactWidth, testPanelHeight)
 
 	if detail == "" {
 		t.Fatal("DetailView returned empty string")

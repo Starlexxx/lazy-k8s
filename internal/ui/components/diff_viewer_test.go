@@ -96,7 +96,7 @@ func TestDiffViewerView(t *testing.T) {
 
 	viewer.SetContent("Test Diff", "old\n", "new\n")
 
-	view := viewer.View(80, 24)
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
 
 	if view == "" {
 		t.Error("View should not be empty")
@@ -111,7 +111,7 @@ func TestDiffViewerScrollDown(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewDiffViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
@@ -131,7 +131,7 @@ func TestDiffViewerScrollUp(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewDiffViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
@@ -167,7 +167,7 @@ func TestDiffViewerJumpToTop(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewDiffViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
@@ -188,14 +188,14 @@ func TestDiffViewerJumpToBottom(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewDiffViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
 
 	old := strings.Join(lines, "\n") + "\n"
 	viewer.SetContent("Jump", old, old)
-	viewer.height = 20
+	viewer.height = testScrollHeight
 
 	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}}
 	viewer, _ = viewer.Update(msg)
@@ -309,14 +309,14 @@ func TestDiffViewerPageDown(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewDiffViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
 
 	old := strings.Join(lines, "\n") + "\n"
 	viewer.SetContent("Page", old, old)
-	viewer.height = 20
+	viewer.height = testScrollHeight
 
 	msg := tea.KeyMsg{Type: tea.KeyCtrlD}
 	viewer, _ = viewer.Update(msg)
@@ -330,14 +330,14 @@ func TestDiffViewerPageUp(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewDiffViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
 
 	old := strings.Join(lines, "\n") + "\n"
 	viewer.SetContent("Page", old, old)
-	viewer.height = 20
+	viewer.height = testScrollHeight
 	viewer.offset = 30
 
 	msg := tea.KeyMsg{Type: tea.KeyCtrlU}
@@ -354,7 +354,7 @@ func TestDiffViewerViewNarrowWidth(t *testing.T) {
 
 	viewer.SetContent("Narrow", "old\n", "new\n")
 
-	view := viewer.View(15, 10)
+	view := viewer.View(testTinyWidth, testCompactHeight)
 
 	if view == "" {
 		t.Error("View should not be empty with narrow width")
@@ -367,7 +367,7 @@ func TestDiffViewerViewSmallHeight(t *testing.T) {
 
 	viewer.SetContent("Small", "a\nb\n", "a\nc\n")
 
-	view := viewer.View(80, 5)
+	view := viewer.View(testTerminalWidth, testShortHeight)
 
 	if view == "" {
 		t.Error("View should not be empty with small height")
@@ -380,7 +380,7 @@ func TestDiffViewerEmptyContent(t *testing.T) {
 
 	viewer.SetContent("Empty", "", "")
 
-	view := viewer.View(80, 24)
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
 	if view == "" {
 		t.Error("View should not be empty for empty content")
 	}
@@ -395,7 +395,7 @@ func TestDiffViewerRenderDiffLinePrefixes(t *testing.T) {
 	hasPlus := false
 	hasMinus := false
 
-	view := viewer.View(80, 24)
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
 
 	if strings.Contains(view, "+ ") {
 		hasPlus = true
@@ -460,7 +460,8 @@ func TestDiffViewerNonKeyMsg(t *testing.T) {
 	viewer.SetContent("Test", "a\n", "b\n")
 
 	// Send a non-key message (WindowSizeMsg)
-	result, cmd := viewer.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	size := tea.WindowSizeMsg{Width: testTerminalWidth, Height: testTerminalHeight}
+	result, cmd := viewer.Update(size)
 
 	if result != viewer {
 		t.Error("Non-key msg should return same viewer")
@@ -513,7 +514,7 @@ func TestDiffViewerViewWithSearchMatches(t *testing.T) {
 	viewer.performSearch()
 	viewer.matchIndex = 0
 
-	view := viewer.View(80, 24)
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
 
 	if !strings.Contains(view, "1/1 matches") {
 		t.Error("View should show match count when search has results")
@@ -527,7 +528,7 @@ func TestDiffViewerViewWithActiveSearch(t *testing.T) {
 	viewer.SetContent("Active Search", "test\n", "test\n")
 	viewer.searchActive = true
 
-	view := viewer.View(80, 24)
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
 
 	if !strings.Contains(view, "esc cancel") {
 		t.Error("View should show search hint when search is active")
@@ -563,7 +564,7 @@ func TestDiffViewerRenderDiffLineHeader(t *testing.T) {
 	}
 	viewer.title = "All Types"
 
-	view := viewer.View(80, 24)
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
 
 	if view == "" {
 		t.Error("View should render all line types without panic")
@@ -574,11 +575,12 @@ func TestDiffViewerRenderLongLine(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewDiffViewer(styles)
 
-	longLine := strings.Repeat("x", 200)
+	const truncationWidth = 40
+
+	longLine := strings.Repeat("x", truncationWidth+1)
 	viewer.SetContent("Long", longLine+"\n", "short\n")
 
-	// Render at narrow width to trigger truncation
-	view := viewer.View(40, 24)
+	view := viewer.View(truncationWidth, testTerminalHeight)
 
 	if view == "" {
 		t.Error("View should handle long line truncation")
@@ -589,7 +591,7 @@ func TestDiffViewerScrollbarRendering(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewDiffViewer(styles)
 
-	lines := make([]string, 200)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
@@ -598,7 +600,7 @@ func TestDiffViewerScrollbarRendering(t *testing.T) {
 	viewer.SetContent("Scrollbar", old, old)
 
 	// Render with enough height to show scrollbar
-	view := viewer.View(80, 20)
+	view := viewer.View(testTerminalWidth, testScrollHeight)
 
 	if !strings.Contains(view, "█") {
 		t.Error("View should contain scrollbar indicator for long content")
@@ -611,7 +613,7 @@ func TestDiffViewerScrollbarNotShownForShortContent(t *testing.T) {
 
 	viewer.SetContent("Short", "a\nb\n", "a\nb\n")
 
-	view := viewer.View(80, 40)
+	view := viewer.View(testTerminalWidth, testTallHeight)
 
 	if strings.Contains(view, "█") {
 		t.Error("Scrollbar should not appear when content fits in view")
@@ -628,7 +630,7 @@ func TestDiffViewerSearchHighlightInView(t *testing.T) {
 	viewer.matchIndex = 0
 
 	// Render should include the search highlight indicator
-	view := viewer.View(80, 24)
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
 
 	if !strings.Contains(view, "►") {
 		t.Error("View should show ► indicator for current search match")
@@ -640,7 +642,7 @@ func TestDiffViewerMaxOffsetSmallContent(t *testing.T) {
 	viewer := NewDiffViewer(styles)
 
 	viewer.SetContent("Small", "a\n", "a\n")
-	viewer.height = 40
+	viewer.height = testTallHeight
 
 	if viewer.maxOffset() != 0 {
 		t.Errorf("maxOffset = %d, want 0 for small content", viewer.maxOffset())
@@ -652,7 +654,7 @@ func TestDiffViewerScrollDownAtBottom(t *testing.T) {
 	viewer := NewDiffViewer(styles)
 
 	viewer.SetContent("Bottom", "a\nb\n", "a\nb\n")
-	viewer.height = 40
+	viewer.height = testTallHeight
 	viewer.offset = 0
 
 	msg := tea.KeyMsg{Type: tea.KeyDown}

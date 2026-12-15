@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	batchv1 "k8s.io/api/batch/v1"
 
@@ -40,16 +39,8 @@ func (p *CronJobsPanel) Init() tea.Cmd {
 func (p *CronJobsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("t"))):
+		switch msg.String() {
+		case "t":
 			if p.cursor >= len(p.filtered) {
 				return p, nil
 			}
@@ -62,7 +53,7 @@ func (p *CronJobsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					Namespace:   cj.Namespace,
 				}
 			}
-		case key.Matches(msg, key.NewBinding(key.WithKeys("S"))):
+		case "S":
 			if p.cursor >= len(p.filtered) {
 				return p, nil
 			}
@@ -81,6 +72,8 @@ func (p *CronJobsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					CurrentSuspend: currentSuspend,
 				}
 			}
+		default:
+			p.handleNavigation(msg, len(p.filtered))
 		}
 
 	case cronJobsLoadedMsg:
@@ -99,87 +92,39 @@ func (p *CronJobsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *CronJobsPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		cj := p.filtered[i]
-		line := p.renderCronJobLine(cj, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderCronJobLine, nil)
 }
 
-func (p *CronJobsPanel) renderCronJobLine(cj batchv1.CronJob, selected bool) string {
-	status := k8s.GetCronJobStatus(&cj)
+func (p *CronJobsPanel) renderCronJobLine(cj *batchv1.CronJob, line string) string {
+	const (
+		scheduleAndStatusReserve = 38
+		scheduleWidth            = 15
+	)
+
+	status := k8s.GetCronJobStatus(cj)
 
 	statusStyle := p.styles.StatusRunning
 	if status == "Suspended" {
 		statusStyle = p.styles.StatusPending
 	}
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	if p.wide() {
+		nameW := p.namespacedNameWidth(scheduleAndStatusReserve)
 
-	if p.width > 80 {
-		reserved := 38
-		if p.width > 120 && p.allNs {
-			reserved += 16
-		}
+		line += cell(cj.Name, nameW)
+		line += columnGap + statusStyle.Render(cell(status, statusWidth))
 
-		nameW := max(p.width-reserved, 10)
-
-		line += utils.PadRight(
-			utils.Truncate(cj.Name, nameW), nameW,
-		)
-		line += " " + statusStyle.Render(
-			utils.PadRight(utils.Truncate(status, 10), 10),
-		)
-
-		schedule := utils.Truncate(cj.Spec.Schedule, 15)
-		line += " " + utils.PadRight(schedule, 15)
+		line += columnGap + cell(cj.Spec.Schedule, scheduleWidth)
 
 		age := utils.FormatAgeFromMeta(cj.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
-
-		if p.width > 120 && p.allNs {
-			line += " " + utils.Truncate(cj.Namespace, 15)
-		}
+		line += columnGap + utils.PadRight(age, ageWidth)
+		line += p.namespaceColumn(cj.Namespace)
 	} else {
-		name := utils.Truncate(cj.Name, p.width-15)
-		line += name
-		line = utils.PadRight(line, p.width-12)
-		line += " " + statusStyle.Render(status)
+		line = p.compactName(line, cj.Name, compactStatusReserve)
+		line += columnGap + statusStyle.Render(status)
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *CronJobsPanel) DetailView(width, height int) string {
@@ -393,9 +338,7 @@ func (p *CronJobsPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *CronJobsPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.cronjobs, p.filter, func(c batchv1.CronJob) string { return c.Name }, &p.cursor,
-	)
+	p.filtered = filterByName(p.cronjobs, p.filter, (*batchv1.CronJob).GetName, &p.cursor)
 }
 
 func (p *CronJobsPanel) SetFilter(query string) {

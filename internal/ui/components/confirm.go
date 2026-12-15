@@ -9,14 +9,16 @@ import (
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
 )
 
+const confirmButtonPadding = 3
+
 type Confirm struct {
-	styles    *theme.Styles
-	title     string
-	message   string
-	action    func() tea.Cmd
-	confirmed bool
-	done      bool
-	selected  int // 0 = No, 1 = Yes
+	styles      *theme.Styles
+	title       string
+	message     string
+	action      func() tea.Cmd
+	confirmed   bool
+	done        bool
+	yesSelected bool
 }
 
 func NewConfirm(styles *theme.Styles) *Confirm {
@@ -31,7 +33,7 @@ func (c *Confirm) Show(title, message string, action func() tea.Cmd) {
 	c.action = action
 	c.confirmed = false
 	c.done = false
-	c.selected = 0
+	c.yesSelected = false
 }
 
 func (c *Confirm) Update(msg tea.Msg) (*Confirm, tea.Cmd) {
@@ -39,13 +41,13 @@ func (c *Confirm) Update(msg tea.Msg) (*Confirm, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "left", "h":
-			c.selected = 0
+			c.yesSelected = false
 		case "right", "l":
-			c.selected = 1
+			c.yesSelected = true
 		case "tab":
-			c.selected = (c.selected + 1) % 2
+			c.yesSelected = !c.yesSelected
 		case "enter":
-			c.confirmed = c.selected == 1
+			c.confirmed = c.yesSelected
 			c.done = true
 		case "esc", "n":
 			c.confirmed = false
@@ -67,18 +69,13 @@ func (c *Confirm) View() string {
 	b.WriteString(c.message)
 	b.WriteString("\n\n")
 
-	// Buttons
 	noStyle := lipgloss.NewStyle().
-		Padding(0, 3).
+		Padding(0, confirmButtonPadding).
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(c.styles.Border)
+	yesStyle := noStyle
 
-	yesStyle := lipgloss.NewStyle().
-		Padding(0, 3).
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(c.styles.Border)
-
-	if c.selected == 0 {
+	if !c.yesSelected {
 		noStyle = noStyle.
 			BorderForeground(c.styles.Primary).
 			Foreground(c.styles.Primary).
@@ -99,7 +96,7 @@ func (c *Confirm) View() string {
 	b.WriteString("\n\n")
 	b.WriteString(c.styles.Muted.Render("←/→ to select • enter to confirm • esc to cancel"))
 
-	return c.styles.Modal.Width(50).Render(b.String())
+	return c.styles.Modal.Width(dialogWidth).Render(b.String())
 }
 
 func (c *Confirm) Done() bool {
@@ -124,5 +121,5 @@ func (c *Confirm) Reset() {
 	c.action = nil
 	c.confirmed = false
 	c.done = false
-	c.selected = 0
+	c.yesSelected = false
 }

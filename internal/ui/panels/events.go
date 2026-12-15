@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	corev1 "k8s.io/api/core/v1"
 
@@ -41,16 +40,7 @@ func (p *EventsPanel) Init() tea.Cmd {
 func (p *EventsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		}
+		p.handleNavigation(msg, len(p.filtered))
 
 	case eventsLoadedMsg:
 		p.events = msg.events
@@ -83,35 +73,17 @@ func (p *EventsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *EventsPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		event := p.filtered[i]
-		line := p.renderEventLine(event, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderEventLine, nil)
 }
 
-func (p *EventsPanel) renderEventLine(event corev1.Event, selected bool) string {
+func (p *EventsPanel) renderEventLine(event *corev1.Event, line string) string {
+	const (
+		eventDetailsReserve = 50
+		eventTypeWidth      = 8
+		objectWidth         = 25
+		compactTypeReserve  = eventTypeWidth + compactSuffixMargins
+	)
+
 	eventType := event.Type
 
 	typeStyle := p.styles.StatusRunning
@@ -119,34 +91,18 @@ func (p *EventsPanel) renderEventLine(event corev1.Event, selected bool) string 
 		typeStyle = p.styles.StatusWarning
 	}
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	if p.wide() {
+		reasonW := p.namespacedNameWidth(eventDetailsReserve)
 
-	if p.width > 80 {
-		reserved := 50
-		if p.width > 120 && p.allNs {
-			reserved += 16
-		}
-
-		reasonW := max(p.width-reserved, 10)
-
-		line += utils.PadRight(
-			utils.Truncate(event.Reason, reasonW), reasonW,
-		)
-		line += " " + typeStyle.Render(
-			utils.PadRight(utils.Truncate(eventType, 8), 8),
-		)
+		line += cell(event.Reason, reasonW)
+		line += columnGap + typeStyle.Render(cell(eventType, eventTypeWidth))
 
 		object := fmt.Sprintf(
 			"%s/%s",
 			event.InvolvedObject.Kind,
 			event.InvolvedObject.Name,
 		)
-		line += " " + utils.PadRight(utils.Truncate(object, 25), 25)
+		line += columnGap + cell(object, objectWidth)
 
 		lastSeen := event.LastTimestamp.Time
 		if lastSeen.IsZero() {
@@ -154,25 +110,14 @@ func (p *EventsPanel) renderEventLine(event corev1.Event, selected bool) string 
 		}
 
 		age := utils.FormatAge(lastSeen)
-		line += " " + utils.PadRight(age, 8)
-
-		if p.width > 120 && p.allNs {
-			line += " " + utils.Truncate(event.Namespace, 15)
-		}
+		line += columnGap + utils.PadRight(age, ageWidth)
+		line += p.namespaceColumn(event.Namespace)
 	} else {
-		reason := utils.Truncate(event.Reason, p.width-15)
-		line += reason
-		line = utils.PadRight(line, p.width-10)
-		line += " " + typeStyle.Render(utils.Truncate(eventType, 8))
+		line = p.compactName(line, event.Reason, compactTypeReserve)
+		line += columnGap + typeStyle.Render(utils.Truncate(eventType, eventTypeWidth))
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *EventsPanel) DetailView(width, height int) string {
@@ -249,9 +194,11 @@ func (p *EventsPanel) DetailView(width, height int) string {
 	b.WriteString(p.styles.DetailTitle.Render("Message:"))
 	b.WriteString("\n")
 
-	wrapped := utils.WrapText(event.Message, width-4)
+	const messageIndent = "  "
+
+	wrapped := utils.WrapText(event.Message, width-2*len(messageIndent))
 	for _, line := range wrapped {
-		b.WriteString("  " + line + "\n")
+		b.WriteString(messageIndent + line + "\n")
 	}
 
 	return b.String()
@@ -342,26 +289,13 @@ func (p *EventsPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *EventsPanel) applyFilter() {
-	if p.filter == "" {
-		p.filtered = p.events
+	p.filtered = filterItems(p.events, p.filter, matchesEvent, &p.cursor)
+}
 
-		return
-	}
-
-	filter := strings.ToLower(p.filter)
-
-	p.filtered = make([]corev1.Event, 0)
-	for _, event := range p.events {
-		if strings.Contains(strings.ToLower(event.Reason), filter) ||
-			strings.Contains(strings.ToLower(event.Message), filter) ||
-			strings.Contains(strings.ToLower(event.InvolvedObject.Name), filter) {
-			p.filtered = append(p.filtered, event)
-		}
-	}
-
-	if p.cursor >= len(p.filtered) {
-		p.cursor = max(len(p.filtered)-1, 0)
-	}
+func matchesEvent(event *corev1.Event, query string) bool {
+	return strings.Contains(strings.ToLower(event.Reason), query) ||
+		strings.Contains(strings.ToLower(event.Message), query) ||
+		strings.Contains(strings.ToLower(event.InvolvedObject.Name), query)
 }
 
 func (p *EventsPanel) SetFilter(query string) {
@@ -378,11 +312,9 @@ func (p *EventsPanel) SearchItems(query string) []SearchResult {
 
 	var results []SearchResult
 
-	// Events search on reason, message, and involved object name
-	for _, event := range p.events {
-		if strings.Contains(strings.ToLower(event.Reason), q) ||
-			strings.Contains(strings.ToLower(event.Message), q) ||
-			strings.Contains(strings.ToLower(event.InvolvedObject.Name), q) {
+	for i := range p.events {
+		event := &p.events[i]
+		if matchesEvent(event, q) {
 			results = append(results, SearchResult{
 				Name:      event.Name,
 				Namespace: event.Namespace,

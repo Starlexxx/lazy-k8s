@@ -41,9 +41,6 @@ func getTestClient(t *testing.T) *Client {
 func TestIntegration_ClientConnection(t *testing.T) {
 	client := getTestClient(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
 	_, err := client.Clientset().Discovery().ServerVersion()
 	if err != nil {
 		t.Fatalf("Failed to get server version: %v", err)
@@ -56,11 +53,11 @@ func TestIntegration_ClientConnection(t *testing.T) {
 	if client.CurrentNamespace() != "default" {
 		t.Errorf("Expected default namespace, got %s", client.CurrentNamespace())
 	}
-
-	_ = ctx
 }
 
 func TestIntegration_ListNamespaces(t *testing.T) {
+	const minClusterNamespaces = 4
+
 	client := getTestClient(t)
 	ctx := context.Background()
 
@@ -69,10 +66,8 @@ func TestIntegration_ListNamespaces(t *testing.T) {
 		t.Fatalf("Failed to list namespaces: %v", err)
 	}
 
-	// Kind cluster creates default, kube-system, kube-public, kube-node-lease,
-	// local-path-storage, plus our test-ns
-	if len(namespaces) < 4 {
-		t.Errorf("Expected at least 4 namespaces, got %d", len(namespaces))
+	if len(namespaces) < minClusterNamespaces {
+		t.Errorf("Expected at least %d namespaces, got %d", minClusterNamespaces, len(namespaces))
 	}
 
 	found := false
@@ -88,11 +83,12 @@ func TestIntegration_ListNamespaces(t *testing.T) {
 }
 
 func TestIntegration_ListPods(t *testing.T) {
+	const podCreationDelay = 2 * time.Second
+
 	client := getTestClient(t)
 	ctx := context.Background()
 
-	// Deployments need time to create pods after cluster setup
-	time.Sleep(2 * time.Second)
+	time.Sleep(podCreationDelay)
 
 	pods, err := client.ListPods(ctx, "default")
 	if err != nil {
@@ -220,6 +216,8 @@ func TestIntegration_GetPod(t *testing.T) {
 }
 
 func TestIntegration_WatchPods(t *testing.T) {
+	const watchTimeout = 5 * time.Second
+
 	client := getTestClient(t)
 	ctx := context.Background()
 
@@ -237,7 +235,7 @@ func TestIntegration_WatchPods(t *testing.T) {
 			pod := event.Object.(*corev1.Pod)
 			t.Logf("Watch event: %s - %s", event.Type, pod.Name)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(watchTimeout):
 		// No events is acceptable for a static cluster
 		t.Log("No watch events received within timeout (this may be normal)")
 	}
@@ -290,6 +288,8 @@ func TestIntegration_CreateAndDeleteNamespace(t *testing.T) {
 }
 
 func TestIntegration_PodHelpers(t *testing.T) {
+	const maxLoggedPods = 3
+
 	client := getTestClient(t)
 	ctx := context.Background()
 
@@ -302,8 +302,7 @@ func TestIntegration_PodHelpers(t *testing.T) {
 		t.Skip("No pods in kube-system")
 	}
 
-	// Limit output to avoid test log noise
-	for _, pod := range pods[:min(3, len(pods))] {
+	for _, pod := range pods[:min(maxLoggedPods, len(pods))] {
 		status := GetPodStatus(&pod)
 		ready := GetPodReadyCount(&pod)
 		restarts := GetPodRestarts(&pod)

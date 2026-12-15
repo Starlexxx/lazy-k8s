@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	corev1 "k8s.io/api/core/v1"
 
@@ -40,16 +39,7 @@ func (p *ServiceAccountsPanel) Init() tea.Cmd {
 func (p *ServiceAccountsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		}
+		p.handleNavigation(msg, len(p.filtered))
 
 	case serviceAccountsLoadedMsg:
 		p.serviceAccounts = msg.serviceAccounts
@@ -67,82 +57,32 @@ func (p *ServiceAccountsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *ServiceAccountsPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		sa := p.filtered[i]
-		line := p.renderServiceAccountLine(sa, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderServiceAccountLine, nil)
 }
 
 func (p *ServiceAccountsPanel) renderServiceAccountLine(
-	sa corev1.ServiceAccount,
-	selected bool,
+	sa *corev1.ServiceAccount,
+	line string,
 ) string {
-	secrets := k8s.GetServiceAccountSecretsSummary(&sa)
+	const compactSecretsReserve = 25
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	secrets := k8s.GetServiceAccountSecretsSummary(sa)
 
-	if p.width > 80 {
-		reserved := 35
-		if p.width > 120 && p.allNs {
-			reserved += 16
-		}
+	if p.wide() {
+		nameW := p.namespacedNameWidth(summaryAndAgeReserve)
 
-		nameW := max(p.width-reserved, 10)
-
-		line += utils.PadRight(
-			utils.Truncate(sa.Name, nameW), nameW,
-		)
-		line += " " + p.styles.StatusRunning.Render(
-			utils.PadRight(secrets, 18),
-		)
+		line += cell(sa.Name, nameW)
+		line += columnGap + p.styles.StatusRunning.Render(utils.PadRight(secrets, summaryWidth))
 
 		age := utils.FormatAgeFromMeta(sa.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
-
-		if p.width > 120 && p.allNs {
-			line += " " + utils.Truncate(sa.Namespace, 15)
-		}
+		line += columnGap + utils.PadRight(age, ageWidth)
+		line += p.namespaceColumn(sa.Namespace)
 	} else {
-		name := utils.Truncate(sa.Name, p.width-15)
-		line += name
-		line = utils.PadRight(line, p.width-25)
-		line += " " + p.styles.StatusRunning.Render(secrets)
+		line = p.compactName(line, sa.Name, compactSecretsReserve)
+		line += columnGap + p.styles.StatusRunning.Render(secrets)
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *ServiceAccountsPanel) DetailView(width, height int) string {
@@ -326,10 +266,7 @@ func (p *ServiceAccountsPanel) GetSelectedDescribe() (string, error) {
 
 func (p *ServiceAccountsPanel) applyFilter() {
 	p.filtered = filterByName(
-		p.serviceAccounts,
-		p.filter,
-		func(sa corev1.ServiceAccount) string { return sa.Name },
-		&p.cursor,
+		p.serviceAccounts, p.filter, (*corev1.ServiceAccount).GetName, &p.cursor,
 	)
 }
 

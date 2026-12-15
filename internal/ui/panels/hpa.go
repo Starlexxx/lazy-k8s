@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 
@@ -40,16 +39,8 @@ func (p *HPAPanel) Init() tea.Cmd {
 func (p *HPAPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("m"))):
+		switch msg.String() {
+		case "m":
 			if p.cursor >= len(p.filtered) {
 				return p, nil
 			}
@@ -68,7 +59,7 @@ func (p *HPAPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					MinReplicas: minReplicas,
 				}
 			}
-		case key.Matches(msg, key.NewBinding(key.WithKeys("M"))):
+		case "M":
 			if p.cursor >= len(p.filtered) {
 				return p, nil
 			}
@@ -82,6 +73,8 @@ func (p *HPAPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 					MaxReplicas: hpa.Spec.MaxReplicas,
 				}
 			}
+		default:
+			p.handleNavigation(msg, len(p.filtered))
 		}
 
 	case hpaLoadedMsg:
@@ -100,82 +93,39 @@ func (p *HPAPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *HPAPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		hpa := p.filtered[i]
-		line := p.renderHPALine(hpa, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderHPALine, nil)
 }
 
-func (p *HPAPanel) renderHPALine(hpa autoscalingv2.HorizontalPodAutoscaler, selected bool) string {
-	replicas := k8s.GetHPAReplicaCount(&hpa)
+func (p *HPAPanel) renderHPALine(hpa *autoscalingv2.HorizontalPodAutoscaler, line string) string {
+	const (
+		replicasAndTargetReserve = 35
+		replicasWidth            = 12
+		targetWidth              = 15
+		compactReplicasReserve   = 15
+		compactNameReserve       = 18
+	)
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
+	replicas := k8s.GetHPAReplicaCount(hpa)
 
-	if p.width > 80 {
-		reserved := 35
-		if p.width > 120 && p.allNs {
-			reserved += 16
-		}
+	if p.wide() {
+		nameW := p.namespacedNameWidth(replicasAndTargetReserve)
 
-		nameW := max(p.width-reserved, 10)
+		line += cell(hpa.Name, nameW)
+		line += columnGap + p.styles.StatusRunning.Render(utils.PadRight(replicas, replicasWidth))
 
-		line += utils.PadRight(
-			utils.Truncate(hpa.Name, nameW), nameW,
-		)
-		line += " " + p.styles.StatusRunning.Render(
-			utils.PadRight(replicas, 12),
-		)
-
-		target := k8s.GetHPATargetRef(&hpa)
-		line += " " + utils.PadRight(utils.Truncate(target, 15), 15)
+		target := k8s.GetHPATargetRef(hpa)
+		line += columnGap + cell(target, targetWidth)
 
 		age := utils.FormatAgeFromMeta(hpa.CreationTimestamp)
-		line += " " + utils.PadRight(age, 8)
-
-		if p.width > 120 && p.allNs {
-			line += " " + utils.Truncate(hpa.Namespace, 15)
-		}
+		line += columnGap + utils.PadRight(age, ageWidth)
+		line += p.namespaceColumn(hpa.Namespace)
 	} else {
-		name := utils.Truncate(hpa.Name, p.width-18)
-		line += name
-		line = utils.PadRight(line, p.width-15)
-		line += " " + p.styles.StatusRunning.Render(replicas)
+		line += utils.Truncate(hpa.Name, p.width-compactNameReserve)
+		line = utils.PadRight(line, p.width-compactReplicasReserve)
+		line += columnGap + p.styles.StatusRunning.Render(replicas)
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *HPAPanel) DetailView(width, height int) string {
@@ -401,10 +351,7 @@ func (p *HPAPanel) GetSelectedDescribe() (string, error) {
 
 func (p *HPAPanel) applyFilter() {
 	p.filtered = filterByName(
-		p.hpas,
-		p.filter,
-		func(h autoscalingv2.HorizontalPodAutoscaler) string { return h.Name },
-		&p.cursor,
+		p.hpas, p.filter, (*autoscalingv2.HorizontalPodAutoscaler).GetName, &p.cursor,
 	)
 }
 

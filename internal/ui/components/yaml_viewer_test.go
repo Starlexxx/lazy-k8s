@@ -39,7 +39,7 @@ func TestYamlViewerView(t *testing.T) {
 	yaml := "apiVersion: v1\nkind: Pod"
 	viewer.SetContent(yaml)
 
-	view := viewer.View(80, 24)
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
 
 	if view == "" {
 		t.Error("View should not be empty")
@@ -54,7 +54,7 @@ func TestYamlViewerScrollDown(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewYamlViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
@@ -73,7 +73,7 @@ func TestYamlViewerScrollUp(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewYamlViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
@@ -109,7 +109,7 @@ func TestYamlViewerJumpToTop(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewYamlViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
@@ -130,13 +130,13 @@ func TestYamlViewerJumpToBottom(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewYamlViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
 
 	viewer.SetContent(strings.Join(lines, "\n"))
-	viewer.height = 20
+	viewer.height = testScrollHeight
 
 	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}}
 	viewer, _ = viewer.Update(msg)
@@ -321,13 +321,13 @@ func TestYamlViewerHighlightLine(t *testing.T) {
 		line     string
 		maxWidth int
 	}{
-		{"key value", "name: test", 50},
-		{"comment", "# this is a comment", 50},
-		{"list item", "- item1", 50},
-		{"nested key", "metadata:", 50},
-		{"quoted string", "name: \"test\"", 50},
-		{"single quoted", "name: 'test'", 50},
-		{"long line truncated", "verylongkey: verylongvaluethatwillbetruncated", 20},
+		{"key value", "name: test", testCompactWidth},
+		{"comment", "# this is a comment", testCompactWidth},
+		{"list item", "- item1", testCompactWidth},
+		{"nested key", "metadata:", testCompactWidth},
+		{"quoted string", "name: \"test\"", testCompactWidth},
+		{"single quoted", "name: 'test'", testCompactWidth},
+		{"long line truncated", "verylongkey: verylongvaluethatwillbetruncated", testNarrowWidth},
 	}
 
 	for _, tt := range tests {
@@ -344,13 +344,13 @@ func TestYamlViewerPageDown(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewYamlViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
 
 	viewer.SetContent(strings.Join(lines, "\n"))
-	viewer.height = 20
+	viewer.height = testScrollHeight
 
 	msg := tea.KeyMsg{Type: tea.KeyCtrlD}
 	viewer, _ = viewer.Update(msg)
@@ -364,13 +364,13 @@ func TestYamlViewerPageUp(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewYamlViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
 
 	viewer.SetContent(strings.Join(lines, "\n"))
-	viewer.height = 20
+	viewer.height = testScrollHeight
 	viewer.offset = 30
 
 	msg := tea.KeyMsg{Type: tea.KeyCtrlU}
@@ -387,7 +387,7 @@ func TestYamlViewerViewNarrowWidth(t *testing.T) {
 
 	viewer.SetContent("apiVersion: v1")
 
-	view := viewer.View(15, 10)
+	view := viewer.View(testTinyWidth, testCompactHeight)
 
 	if view == "" {
 		t.Error("View should not be empty with narrow width")
@@ -400,7 +400,7 @@ func TestYamlViewerViewSmallHeight(t *testing.T) {
 
 	viewer.SetContent("apiVersion: v1\nkind: Pod")
 
-	view := viewer.View(80, 5)
+	view := viewer.View(testTerminalWidth, testShortHeight)
 
 	if view == "" {
 		t.Error("View should not be empty with small height")
@@ -411,16 +411,20 @@ func TestYamlViewerScrollIndicatorSafeWidth(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewYamlViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "line"
 	}
 
 	viewer.SetContent(strings.Join(lines, "\n"))
 
-	view := viewer.View(12, 10)
+	const scrollbarThreshold = 13
 
-	if view == "" {
-		t.Error("View should not panic with width <= 12")
+	if view := viewer.View(scrollbarThreshold-1, testCompactHeight); strings.Contains(view, "█") {
+		t.Error("scrollbar should not appear below the minimum width")
+	}
+
+	if view := viewer.View(scrollbarThreshold, testCompactHeight); !strings.Contains(view, "█") {
+		t.Error("scrollbar should appear at the minimum width")
 	}
 }

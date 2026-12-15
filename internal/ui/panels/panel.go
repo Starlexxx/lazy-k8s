@@ -4,11 +4,17 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	sigs_yaml "sigs.k8s.io/yaml"
+
+	"github.com/Starlexxx/lazy-k8s/internal/k8s"
+	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
 )
 
 var ErrNoSelection = errors.New("no item selected")
+
+var panelKeys = theme.NewKeyMap()
 
 type RefreshMsg struct {
 	PanelName string
@@ -108,25 +114,10 @@ type TriggerCronJobRequestMsg struct {
 	Namespace   string
 }
 
-type PodMetricsMsg struct {
-	Metrics map[string]PodMetrics
-}
-
-type PodMetrics struct {
-	Name      string
-	Namespace string
-	CPU       int64 // in millicores
-	Memory    int64 // in bytes
-}
-
-type NodeMetricsMsg struct {
-	Metrics map[string]NodeMetrics
-}
-
-type NodeMetrics struct {
-	Name   string
-	CPU    int64 // in millicores
-	Memory int64 // in bytes
+// MetricsMsg shares a read-only snapshot across panels.
+type MetricsMsg struct {
+	Pods  map[string]k8s.PodMetrics
+	Nodes map[string]k8s.NodeMetrics
 }
 
 // SearchResult represents a single resource match from cross-panel global search.
@@ -202,6 +193,19 @@ func (b *BasePanel) SetAllNamespaces(all bool) {
 	b.allNs = all
 }
 
+func (b *BasePanel) handleNavigation(msg tea.KeyMsg, count int) {
+	switch {
+	case key.Matches(msg, panelKeys.Up):
+		b.MoveUp()
+	case key.Matches(msg, panelKeys.Down):
+		b.MoveDown(count)
+	case key.Matches(msg, panelKeys.Top):
+		b.MoveToTop()
+	case key.Matches(msg, panelKeys.Bottom):
+		b.MoveToBottom(count)
+	}
+}
+
 func (b *BasePanel) MoveUp() {
 	if b.cursor > 0 {
 		b.cursor--
@@ -246,35 +250,75 @@ func (b *BasePanel) AllNamespaces() bool {
 	return b.allNs
 }
 
-// filterByName returns items whose name contains filter (case-insensitive).
-// If filter is empty the original slice is returned unchanged.
-// The cursor is clamped to the new length so it never goes out of bounds.
-func filterByName[T any](items []T, filter string, name func(T) string, cursor *int) []T {
-	if filter == "" {
-		return items
-	}
+func filterByName[T any](items []T, filter string, name func(*T) string, cursor *int) []T {
+	return filterItems(items, filter, func(item *T, query string) bool {
+		return strings.Contains(strings.ToLower(name(item)), query)
+	}, cursor)
+}
 
-	q := strings.ToLower(filter)
-	out := make([]T, 0, len(items))
+// An empty filter reuses the source slice, but a refresh can still shrink it.
+func filterItems[T any](items []T, filter string, matches func(*T, string) bool, cursor *int) []T {
+	out := items
 
-	for _, item := range items {
-		if strings.Contains(strings.ToLower(name(item)), q) {
-			out = append(out, item)
+	if filter != "" {
+		query := strings.ToLower(filter)
+		out = make([]T, 0, len(items))
+
+		for i := range items {
+			if matches(&items[i], query) {
+				out = append(out, items[i])
+			}
 		}
 	}
 
-	if *cursor >= len(out) {
-		*cursor = max(len(out)-1, 0)
-	}
+	*cursor = max(0, min(*cursor, len(out)-1))
 
 	return out
 }
 
-// visibleWindow computes the start/end indices of the visible slice window.
-// extraHeaderRows should be 1 when a header row is rendered above the list
-// (pods, nodes), 0 otherwise.
-func (b *BasePanel) visibleWindow(total, extraHeaderRows int) (start, end int) {
-	visible := max(b.height-3-extraHeaderRows, 1)
+func renderList[T any](
+	panel *BasePanel,
+	styles *theme.Styles,
+	items []T,
+	renderLine func(item *T, prefix string) string,
+	wideHeader func() string,
+) string {
+	frame, title, selected := styles.Panel, styles.PanelTitle, styles.ListItemSelected
+	if panel.focused {
+		frame, title, selected = styles.PanelFocused, styles.PanelTitleActive, styles.ListItemFocused
+	}
+
+	var b strings.Builder
+	b.WriteString(title.Render(panel.renderTitle()))
+	b.WriteByte('\n')
+
+	const titleRows = 1
+
+	reservedRows := frame.GetVerticalFrameSize() + titleRows
+
+	if wideHeader != nil && panel.wide() {
+		b.WriteString(wideHeader())
+		b.WriteByte('\n')
+
+		reservedRows++
+	}
+
+	start, end := panel.visibleWindow(len(items), reservedRows)
+	for i := start; i < end; i++ {
+		if i == panel.cursor {
+			b.WriteString(selected.Render(renderLine(&items[i], cursorPrefix)))
+		} else {
+			b.WriteString(styles.ListItem.Render(renderLine(&items[i], rowIndent)))
+		}
+
+		b.WriteByte('\n')
+	}
+
+	return frame.Width(panel.width).Height(panel.height).Render(b.String())
+}
+
+func (b *BasePanel) visibleWindow(total, reservedRows int) (start, end int) {
+	visible := max(b.height-reservedRows, 1)
 
 	start = 0
 	if b.cursor >= visible {

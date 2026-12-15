@@ -8,6 +8,20 @@ import (
 	"github.com/Starlexxx/lazy-k8s/internal/ui/theme"
 )
 
+const (
+	inputCharLimit   = 100
+	dialogWidth      = 50
+	dialogInputWidth = 40
+)
+
+func newTextInput(width int) textinput.Model {
+	ti := textinput.New()
+	ti.CharLimit = inputCharLimit
+	ti.Width = width
+
+	return ti
+}
+
 type InputSubmitMsg struct {
 	Value string
 }
@@ -23,13 +37,9 @@ type Input struct {
 }
 
 func NewInput(styles *theme.Styles) *Input {
-	ti := textinput.New()
-	ti.CharLimit = 100
-	ti.Width = 40
-
 	return &Input{
 		styles: styles,
-		input:  ti,
+		input:  newTextInput(dialogInputWidth),
 	}
 }
 
@@ -101,7 +111,7 @@ func (i *Input) View() string {
 		hintStyle.Render("enter to submit • esc to cancel"),
 	)
 
-	return i.styles.Modal.Width(50).Render(content)
+	return i.styles.Modal.Width(dialogWidth).Render(content)
 }
 
 func (i *Input) Value() string {

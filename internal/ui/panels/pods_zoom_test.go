@@ -15,7 +15,7 @@ func TestPodsPanel_ViewNarrow(t *testing.T) {
 	pod := testPod()
 	panel.pods = []corev1.Pod{pod}
 	panel.filtered = panel.pods
-	panel.SetSize(60, 30)
+	panel.SetSize(narrowTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -45,7 +45,7 @@ func TestPodsPanel_ViewWide(t *testing.T) {
 	pod := testPod()
 	panel.pods = []corev1.Pod{pod}
 	panel.filtered = panel.pods
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()
@@ -80,25 +80,28 @@ func TestPodsPanel_ViewWide(t *testing.T) {
 	}
 }
 
-// TestPodsPanel_ViewWideAllNs verifies the NAMESPACE column appears
-// only when width > 120 AND allNs is enabled. Width=150 satisfies
-// the >120 threshold that controls this extra column.
 func TestPodsPanel_ViewWideAllNs(t *testing.T) {
-	client := createTestK8sClient()
-	styles := createTestStyles()
-	panel := NewPodsPanel(client, styles)
-
+	panel := NewPodsPanel(createTestK8sClient(), createTestStyles())
 	pod := testPod()
-	panel.pods = []corev1.Pod{pod}
-	panel.filtered = panel.pods
-	panel.SetSize(150, 30)
-	panel.SetFocused(true)
-	panel.SetAllNamespaces(true)
+	panel.Update(podsLoadedMsg{pods: []corev1.Pod{pod}})
 
-	view := panel.View()
+	for _, tc := range []struct {
+		width                     int
+		allNamespaces, showColumn bool
+	}{
+		{maxWideWidth, true, false},
+		{maxWideWidth + 1, false, false},
+		{maxWideWidth + 1, true, true},
+	} {
+		panel.SetSize(tc.width, testPanelHeight)
+		panel.SetAllNamespaces(tc.allNamespaces)
 
-	if !strings.Contains(view, "NAMESPACE") {
-		t.Error("wide allNs view should contain NAMESPACE header column")
+		view := panel.View()
+		if strings.Contains(view, "NAMESPACE") != tc.showColumn ||
+			strings.Contains(view, pod.Namespace) != tc.showColumn {
+			t.Errorf("unexpected namespace column at width %d, all namespaces=%t:\n%s",
+				tc.width, tc.allNamespaces, view)
+		}
 	}
 }
 
@@ -106,7 +109,7 @@ func TestPodsPanel_RenderPodHeader(t *testing.T) {
 	client := createTestK8sClient()
 	styles := createTestStyles()
 	panel := NewPodsPanel(client, styles)
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 
 	header := panel.renderPodHeader()
 
@@ -131,7 +134,7 @@ func TestPodsPanel_PodNameWidth(t *testing.T) {
 	styles := createTestStyles()
 	panel := NewPodsPanel(client, styles)
 
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 
 	nameW := panel.podNameWidth(false)
 	if nameW <= 0 {
@@ -163,7 +166,7 @@ func TestPodsPanel_ViewEmpty(t *testing.T) {
 	client := createTestK8sClient()
 	styles := createTestStyles()
 	panel := NewPodsPanel(client, styles)
-	panel.SetSize(150, 30)
+	panel.SetSize(wideTestWidth, testPanelHeight)
 	panel.SetFocused(true)
 
 	view := panel.View()

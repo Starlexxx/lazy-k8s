@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	corev1 "k8s.io/api/core/v1"
 
@@ -40,16 +39,7 @@ func (p *ServicesPanel) Init() tea.Cmd {
 func (p *ServicesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch {
-		case key.Matches(msg, key.NewBinding(key.WithKeys("k", "up"))):
-			p.MoveUp()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("j", "down"))):
-			p.MoveDown(len(p.filtered))
-		case key.Matches(msg, key.NewBinding(key.WithKeys("g"))):
-			p.MoveToTop()
-		case key.Matches(msg, key.NewBinding(key.WithKeys("G"))):
-			p.MoveToBottom(len(p.filtered))
-		}
+		p.handleNavigation(msg, len(p.filtered))
 
 	case servicesLoadedMsg:
 		p.services = msg.services
@@ -67,81 +57,47 @@ func (p *ServicesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 }
 
 func (p *ServicesPanel) View() string {
-	var b strings.Builder
-
-	title := p.renderTitle()
-	if p.focused {
-		b.WriteString(p.styles.PanelTitleActive.Render(title))
-	} else {
-		b.WriteString(p.styles.PanelTitle.Render(title))
-	}
-
-	b.WriteString("\n")
-
-	startIdx, endIdx := p.visibleWindow(len(p.filtered), 0)
-
-	for i := startIdx; i < endIdx; i++ {
-		svc := p.filtered[i]
-		line := p.renderServiceLine(svc, i == p.cursor)
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	style := p.styles.Panel
-	if p.focused {
-		style = p.styles.PanelFocused
-	}
-
-	return style.Width(p.width).Height(p.height).Render(b.String())
+	return renderList(&p.BasePanel, p.styles, p.filtered, p.renderServiceLine, nil)
 }
 
-func (p *ServicesPanel) renderServiceLine(svc corev1.Service, selected bool) string {
+func (p *ServicesPanel) renderServiceLine(svc *corev1.Service, line string) string {
+	const (
+		serviceDetailsReserve = 50
+		typeWidth             = 12
+		clusterIPWidth        = 15
+		portsWidth            = 20
+		externalIPWidth       = 18
+		compactTypeWidth      = 10
+		compactTypeReserve    = compactTypeWidth + compactSuffixMargins
+	)
+
 	svcType := string(svc.Spec.Type)
 
-	var line string
-	if selected {
-		line = "> "
-	} else {
-		line = "  "
-	}
-
-	if p.width > 80 {
-		reserved := 50
-		if p.width > 120 {
-			reserved += 18
+	if p.wide() {
+		reserved := serviceDetailsReserve
+		if p.extraWide() {
+			reserved += externalIPWidth
 		}
 
-		nameW := max(p.width-reserved, 10)
+		nameW := max(p.width-reserved, minNameWidth)
 
-		line += utils.PadRight(
-			utils.Truncate(svc.Name, nameW), nameW,
-		)
-		line += " " + utils.PadRight(utils.Truncate(svcType, 12), 12)
-		line += " " + utils.PadRight(
-			utils.Truncate(svc.Spec.ClusterIP, 15), 15,
-		)
+		line += cell(svc.Name, nameW)
+		line += columnGap + cell(svcType, typeWidth)
+		line += columnGap + cell(svc.Spec.ClusterIP, clusterIPWidth)
 
-		ports := k8s.GetServicePorts(&svc)
-		line += " " + utils.Truncate(ports, 20)
+		ports := k8s.GetServicePorts(svc)
+		line += columnGap + utils.Truncate(ports, portsWidth)
 
-		if p.width > 120 {
-			extIP := k8s.GetServiceExternalIP(&svc)
-			line += " " + utils.Truncate(extIP, 18)
+		if p.extraWide() {
+			extIP := k8s.GetServiceExternalIP(svc)
+			line += columnGap + utils.Truncate(extIP, externalIPWidth)
 		}
 	} else {
-		name := utils.Truncate(svc.Name, p.width-15)
-		line += name
-		line = utils.PadRight(line, p.width-12)
-		line += " " + utils.Truncate(svcType, 10)
+		line = p.compactName(line, svc.Name, compactTypeReserve)
+		line += columnGap + utils.Truncate(svcType, compactTypeWidth)
 	}
 
-	if selected && p.focused {
-		return p.styles.ListItemFocused.Render(line)
-	} else if selected {
-		return p.styles.ListItemSelected.Render(line)
-	}
-
-	return p.styles.ListItem.Render(line)
+	return line
 }
 
 func (p *ServicesPanel) DetailView(width, height int) string {
@@ -200,7 +156,21 @@ func (p *ServicesPanel) DetailView(width, height int) string {
 		b.WriteString(p.styles.DetailTitle.Render("Port Details:"))
 		b.WriteString("\n")
 
-		header := fmt.Sprintf("  %-15s %-10s %-10s %-10s", "NAME", "PORT", "TARGET", "PROTOCOL")
+		portRow := func(name, port, target, protocol string) string {
+			const (
+				portNameWidth  = 15
+				portFieldWidth = 10
+			)
+
+			return fmt.Sprintf("  %-*s %-*s %-*s %-*s",
+				portNameWidth, utils.Truncate(name, portNameWidth),
+				portFieldWidth, port,
+				portFieldWidth, target,
+				portFieldWidth, protocol,
+			)
+		}
+
+		header := portRow("NAME", "PORT", "TARGET", "PROTOCOL")
 		b.WriteString(p.styles.TableHeader.Render(header))
 		b.WriteString("\n")
 
@@ -210,11 +180,8 @@ func (p *ServicesPanel) DetailView(width, height int) string {
 				name = "-"
 			}
 
-			row := fmt.Sprintf("  %-15s %-10d %-10s %-10s",
-				utils.Truncate(name, 15),
-				port.Port,
-				port.TargetPort.String(),
-				port.Protocol,
+			row := portRow(
+				name, fmt.Sprint(port.Port), port.TargetPort.String(), string(port.Protocol),
 			)
 			b.WriteString(p.styles.TableRow.Render(row))
 			b.WriteString("\n")
@@ -343,12 +310,7 @@ func (p *ServicesPanel) GetSelectedDescribe() (string, error) {
 }
 
 func (p *ServicesPanel) applyFilter() {
-	p.filtered = filterByName(
-		p.services,
-		p.filter,
-		func(svc corev1.Service) string { return svc.Name },
-		&p.cursor,
-	)
+	p.filtered = filterByName(p.services, p.filter, (*corev1.Service).GetName, &p.cursor)
 }
 
 func (p *ServicesPanel) SetFilter(query string) {

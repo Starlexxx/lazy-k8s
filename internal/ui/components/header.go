@@ -41,8 +41,9 @@ func (h *Header) View(width int) string {
 	leftPart := fmt.Sprintf("%s │ %s │ %s", title, contextInfo, nsInfo)
 	rightPart := helpHint
 
-	// Calculate padding
-	padding := width - lipgloss.Width(leftPart) - lipgloss.Width(rightPart) - 2
+	innerWidth := width - h.styles.Header.GetHorizontalFrameSize()
+
+	padding := innerWidth - lipgloss.Width(leftPart) - lipgloss.Width(rightPart)
 	if padding < 0 {
 		padding = 1
 	}

@@ -19,8 +19,10 @@ func TestNewLogViewer(t *testing.T) {
 		t.Error("New viewer should have follow enabled")
 	}
 
-	if viewer.maxLines != 10000 {
-		t.Errorf("maxLines = %d, want 10000", viewer.maxLines)
+	const expectedLogBufferLimit = 10_000
+
+	if viewer.maxLines != expectedLogBufferLimit {
+		t.Errorf("maxLines = %d, want %d", viewer.maxLines, expectedLogBufferLimit)
 	}
 }
 
@@ -42,7 +44,7 @@ func TestLogViewerView(t *testing.T) {
 	viewer.pod = "test-pod"
 	viewer.lines = []string{"log line 1", "log line 2"}
 
-	view := viewer.View(80, 24)
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
 
 	if view == "" {
 		t.Error("View should not be empty")
@@ -60,7 +62,7 @@ func TestLogViewerViewWithFollow(t *testing.T) {
 	viewer.pod = "test-pod"
 	viewer.follow = true
 
-	view := viewer.View(80, 24)
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
 
 	if !strings.Contains(view, "FOLLOW") {
 		t.Error("View should contain FOLLOW indicator when following")
@@ -71,13 +73,13 @@ func TestLogViewerScrollDown(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewLogViewer(styles)
 
-	lines := make([]string, 100)
+	lines := make([]string, testScrollableLines)
 	for i := range lines {
 		lines[i] = "log line"
 	}
 
 	viewer.lines = lines
-	viewer.height = 20
+	viewer.height = testScrollHeight
 
 	msg := tea.KeyMsg{Type: tea.KeyDown}
 	viewer, _ = viewer.Update(msg)
@@ -145,7 +147,7 @@ func TestLogViewerJumpToTop(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewLogViewer(styles)
 
-	viewer.lines = make([]string, 100)
+	viewer.lines = make([]string, testScrollableLines)
 	viewer.offset = 50
 
 	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}}
@@ -164,8 +166,8 @@ func TestLogViewerJumpToBottom(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewLogViewer(styles)
 
-	viewer.lines = make([]string, 100)
-	viewer.height = 20
+	viewer.lines = make([]string, testScrollableLines)
+	viewer.height = testScrollHeight
 
 	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}}
 	viewer, _ = viewer.Update(msg)
@@ -366,8 +368,8 @@ func TestLogViewerPageDown(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewLogViewer(styles)
 
-	viewer.lines = make([]string, 100)
-	viewer.height = 20
+	viewer.lines = make([]string, testScrollableLines)
+	viewer.height = testScrollHeight
 
 	msg := tea.KeyMsg{Type: tea.KeyCtrlD}
 	viewer, _ = viewer.Update(msg)
@@ -381,8 +383,8 @@ func TestLogViewerPageUp(t *testing.T) {
 	styles := createTestStyles()
 	viewer := NewLogViewer(styles)
 
-	viewer.lines = make([]string, 100)
-	viewer.height = 20
+	viewer.lines = make([]string, testScrollableLines)
+	viewer.height = testScrollHeight
 	viewer.offset = 30
 
 	msg := tea.KeyMsg{Type: tea.KeyCtrlU}
@@ -402,7 +404,7 @@ func TestLogViewerUpdateLogLineMsg(t *testing.T) {
 	viewer := NewLogViewer(styles)
 
 	viewer.follow = true
-	viewer.height = 20
+	viewer.height = testScrollHeight
 
 	msg := LogLineMsg{Line: "new log line\nanother line"}
 	viewer, cmd := viewer.Update(msg)
@@ -438,15 +440,31 @@ func TestLogViewerMaxLines(t *testing.T) {
 
 	viewer.maxLines = 5
 	viewer.follow = true
-	viewer.height = 20
+	viewer.height = testScrollHeight
 
-	for range 10 {
+	for range viewer.maxLines + 1 {
 		msg := LogLineMsg{Line: "line"}
 		viewer, _ = viewer.Update(msg)
 	}
 
-	if len(viewer.lines) > 5 {
-		t.Errorf("lines = %d, should not exceed maxLines (5)", len(viewer.lines))
+	if len(viewer.lines) > viewer.maxLines {
+		t.Errorf("lines = %d, should not exceed %d", len(viewer.lines), viewer.maxLines)
+	}
+}
+
+func TestLogViewerTimestampPreservesMessage(t *testing.T) {
+	viewer := NewLogViewer(createTestStyles())
+	for _, line := range []string{
+		"2024-01-15T10:30:00Z x",
+		"2024-01-15T10:30:00.123Z message",
+		"2024-01-15T10:30:00.123",
+	} {
+		viewer.lines = []string{line}
+
+		view := viewer.View(testTerminalWidth, testTerminalHeight)
+		if !strings.Contains(view, line) {
+			t.Errorf("expected full timestamp and message %q, got:\n%s", line, view)
+		}
 	}
 }
 
@@ -457,7 +475,7 @@ func TestLogViewerViewNarrowWidth(t *testing.T) {
 	viewer.pod = "test"
 	viewer.lines = []string{"line1", "line2"}
 
-	view := viewer.View(20, 10)
+	view := viewer.View(testNarrowWidth, testCompactHeight)
 
 	if view == "" {
 		t.Error("View should not be empty with narrow width")
@@ -471,7 +489,7 @@ func TestLogViewerViewSmallHeight(t *testing.T) {
 	viewer.pod = "test"
 	viewer.lines = []string{"line1", "line2"}
 
-	view := viewer.View(80, 5)
+	view := viewer.View(testTerminalWidth, testShortHeight)
 
 	if view == "" {
 		t.Error("View should not be empty with small height")
@@ -512,7 +530,9 @@ func TestLogViewerViewUsesMultiTitle(t *testing.T) {
 	viewer.title = "Logs: Deployment/my-app (3 pods)"
 	viewer.lines = []string{"log line"}
 
-	view := viewer.View(120, 20)
+	const multiPodTitleWidth = 120
+
+	view := viewer.View(multiPodTitleWidth, testScrollHeight)
 
 	if !strings.Contains(view, "Deployment/my-app") {
 		t.Errorf("expected multi-pod title in view, got:\n%s", view)
