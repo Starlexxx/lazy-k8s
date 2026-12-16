@@ -156,7 +156,11 @@ func TestDeleteStaleSelection(t *testing.T) {
 				replacement := pod.DeepCopy()
 				replacement.UID = "new"
 
-				if _, err := pods.Create(t.Context(), replacement, metav1.CreateOptions{}); err != nil {
+				if _, err := pods.Create(
+					t.Context(),
+					replacement,
+					metav1.CreateOptions{},
+				); err != nil {
 					t.Fatal(err)
 				}
 

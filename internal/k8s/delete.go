@@ -87,7 +87,9 @@ func (c *Client) deleteMethod(item metav1.Object, ns string) (string, deleteFunc
 	case *networkingv1.NetworkPolicy:
 		return "NetworkPolicy", c.clientset.NetworkingV1().NetworkPolicies(ns).Delete
 	case *autoscalingv2.HorizontalPodAutoscaler:
-		return "HorizontalPodAutoscaler", c.clientset.AutoscalingV2().HorizontalPodAutoscalers(ns).Delete
+		return "HorizontalPodAutoscaler", c.clientset.AutoscalingV2().
+			HorizontalPodAutoscalers(ns).
+			Delete
 	default:
 		return c.coreDeleteMethod(item, ns)
 	}
