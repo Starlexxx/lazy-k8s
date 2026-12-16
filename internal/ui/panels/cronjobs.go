@@ -255,25 +255,6 @@ func (p *CronJobsPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *CronJobsPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	cj := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.DeleteCronJob(ctx, cj.Namespace, cj.Name)
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted cronjob: %s", cj.Name)}
-	}
-}
-
 func (p *CronJobsPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

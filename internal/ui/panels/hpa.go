@@ -248,25 +248,6 @@ func (p *HPAPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *HPAPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	hpa := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.DeleteHPA(ctx, hpa.Namespace, hpa.Name)
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted HPA: %s", hpa.Name)}
-	}
-}
-
 func (p *HPAPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

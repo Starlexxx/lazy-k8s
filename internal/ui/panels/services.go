@@ -217,25 +217,6 @@ func (p *ServicesPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *ServicesPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	svc := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.DeleteService(ctx, svc.Namespace, svc.Name)
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted service: %s", svc.Name)}
-	}
-}
-
 func (p *ServicesPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

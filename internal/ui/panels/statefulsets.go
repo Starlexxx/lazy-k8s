@@ -220,25 +220,6 @@ func (p *StatefulSetsPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *StatefulSetsPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	sts := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.DeleteStatefulSet(ctx, sts.Namespace, sts.Name)
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted statefulset: %s", sts.Name)}
-	}
-}
-
 func (p *StatefulSetsPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

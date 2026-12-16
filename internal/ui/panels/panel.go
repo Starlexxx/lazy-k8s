@@ -142,7 +142,6 @@ type Panel interface {
 	SelectedItem() any
 	SelectedName() string
 	Refresh() tea.Cmd
-	Delete() tea.Cmd
 	SetFilter(query string)
 	SetAllNamespaces(all bool)
 	GetSelectedYAML() (string, error)

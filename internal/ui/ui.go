@@ -16,6 +16,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/Starlexxx/lazy-k8s/internal/config"
 	"github.com/Starlexxx/lazy-k8s/internal/k8s"
@@ -1280,40 +1282,61 @@ func (m *Model) confirmDelete() (*Model, tea.Cmd) {
 		return m, nil
 	}
 
-	activePanel := m.panels[m.activePanelIdx]
-
-	name := activePanel.SelectedName()
-	if name == "" {
+	item, ok := m.panels[m.activePanelIdx].SelectedItem().(metav1.Object)
+	if !ok {
 		return m, nil
 	}
 
-	panelTitle := activePanel.Title()
-	ns := m.k8sClient.CurrentNamespace()
+	request, err := m.k8sClient.PrepareDelete(item)
+	if err != nil {
+		m.statusBar.SetError(err.Error())
+
+		return m, nil
+	}
+
+	target := request.Name
+	if request.Namespace != "" {
+		target = request.Namespace + "/" + target
+	}
 
 	m.confirm.Show(
-		fmt.Sprintf("Delete %s?", name),
+		fmt.Sprintf("Delete %s?", request.Kind),
 		fmt.Sprintf(
-			"Are you sure you want to delete %s? "+
-				"This action cannot be undone.", name,
+			"Context: %s\nTarget: %s\nUID: %s\n\nThis action cannot be undone.",
+			m.k8sClient.CurrentContext(), target, request.UID,
 		),
 		func() tea.Cmd {
-			cmd := activePanel.Delete()
-
-			m.historyStore.Add(components.OperationRecord{
-				Type:      components.OpDeleteResource,
-				Resource:  name,
-				Namespace: ns,
-				Message: fmt.Sprintf(
-					"Deleted %s %s", panelTitle, name,
-				),
-			})
-
-			return cmd
+			return m.deleteResource(request)
 		},
 	)
 	m.viewMode = ViewConfirm
 
 	return m, nil
+}
+
+func (m *Model) deleteResource(request k8s.PreparedDelete) tea.Cmd {
+	return func() tea.Msg {
+		err := request.Execute(context.Background())
+		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+			return panels.ErrorMsg{
+				Error: fmt.Errorf("stale selection, refresh and select again: %w", err),
+			}
+		}
+
+		if err != nil {
+			return panels.ErrorMsg{Error: err}
+		}
+
+		message := fmt.Sprintf("Deleted %s %s", request.Kind, request.Name)
+		m.historyStore.Add(components.OperationRecord{
+			Type:      components.OpDeleteResource,
+			Resource:  request.Name,
+			Namespace: request.Namespace,
+			Message:   message,
+		})
+
+		return panels.StatusWithRefreshMsg{Message: message}
+	}
 }
 
 func (m *Model) showDescribe() (*Model, tea.Cmd) {

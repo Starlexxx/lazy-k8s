@@ -256,25 +256,6 @@ func (p *DeploymentsPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *DeploymentsPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	deploy := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.DeleteDeployment(ctx, deploy.Namespace, deploy.Name)
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted deployment: %s", deploy.Name)}
-	}
-}
-
 func (p *DeploymentsPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

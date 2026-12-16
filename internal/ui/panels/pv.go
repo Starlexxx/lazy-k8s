@@ -189,28 +189,6 @@ func (p *PVPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *PVPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	pv := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.Clientset().
-			CoreV1().
-			PersistentVolumes().
-			Delete(ctx, pv.Name, metav1.DeleteOptions{})
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted PV: %s", pv.Name)}
-	}
-}
-
 func (p *PVPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

@@ -196,31 +196,6 @@ func (p *JobsPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *JobsPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	job := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-		propagation := metav1.DeletePropagationBackground
-
-		err := p.client.Clientset().
-			BatchV1().
-			Jobs(job.Namespace).
-			Delete(ctx, job.Name, metav1.DeleteOptions{
-				PropagationPolicy: &propagation,
-			})
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted job: %s", job.Name)}
-	}
-}
-
 func (p *JobsPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

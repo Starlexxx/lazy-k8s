@@ -227,12 +227,6 @@ func (p *EventsPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *EventsPanel) Delete() tea.Cmd {
-	return func() tea.Msg {
-		return StatusMsg{Message: "Events cannot be deleted"}
-	}
-}
-
 func (p *EventsPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

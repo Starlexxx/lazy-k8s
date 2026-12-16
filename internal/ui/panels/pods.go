@@ -326,25 +326,6 @@ func (p *PodsPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *PodsPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	pod := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.DeletePod(ctx, pod.Namespace, pod.Name)
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted pod: %s", pod.Name)}
-	}
-}
-
 func (p *PodsPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

@@ -165,25 +165,6 @@ func (p *ConfigMapsPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *ConfigMapsPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	cm := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.DeleteConfigMap(ctx, cm.Namespace, cm.Name)
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted configmap: %s", cm.Name)}
-	}
-}
-
 func (p *ConfigMapsPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {
