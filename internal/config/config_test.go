@@ -104,8 +104,8 @@ func TestLoad_DefaultDefaults(t *testing.T) {
 	}
 
 	// Verify default settings
-	if cfg.Defaults.Namespace != "default" {
-		t.Errorf("Defaults.Namespace = %q, want %q", cfg.Defaults.Namespace, "default")
+	if cfg.Defaults.Namespace != "" {
+		t.Errorf("Defaults.Namespace = %q, want no override", cfg.Defaults.Namespace)
 	}
 
 	if cfg.Defaults.LogLines != 100 {
@@ -150,21 +150,39 @@ func TestLoad_DefaultPanels(t *testing.T) {
 	}
 }
 
-func TestLoad_NamespaceFallback(t *testing.T) {
-	viper.Reset()
+func TestLoad_NamespaceOverride(t *testing.T) {
+	t.Cleanup(viper.Reset)
 
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load() returned unexpected error: %v", err)
-	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
 
-	// When no namespace is set explicitly, it should fall back to defaults.namespace
-	if cfg.Namespace != cfg.Defaults.Namespace {
-		t.Errorf(
-			"Namespace = %q, want %q (from Defaults.Namespace)",
-			cfg.Namespace,
-			cfg.Defaults.Namespace,
-		)
+	for _, tt := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"unset", "defaults: {logLines: 50}\n", ""},
+		{"explicit default", "defaults: {namespace: default}\n", "default"},
+		{"top level wins", "namespace: api\ndefaults: {namespace: workers}\n", "api"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			viper.Reset()
+
+			if err := os.WriteFile("config.yaml", []byte(tt.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			cfg, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if cfg.Namespace != tt.want {
+				t.Errorf("Namespace = %q, want %q", cfg.Namespace, tt.want)
+			}
+		})
 	}
 }
 

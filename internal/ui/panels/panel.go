@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -34,6 +35,10 @@ type RefreshAllPanelsMsg struct{}
 // Displays a status notification and triggers a full panel refresh when processed.
 type StatusWithRefreshMsg struct {
 	Message string
+}
+
+type NamespaceSelectedMsg struct {
+	Namespace string
 }
 
 type DiffRequestMsg struct {
@@ -130,7 +135,6 @@ type SearchResult struct {
 }
 
 type Panel interface {
-	Init() tea.Cmd
 	Update(msg tea.Msg) (Panel, tea.Cmd)
 	View() string
 	DetailView(width, height int) string
@@ -141,7 +145,7 @@ type Panel interface {
 	IsFocused() bool
 	SelectedItem() any
 	SelectedName() string
-	Refresh() tea.Cmd
+	Refresh(ctx context.Context) tea.Cmd
 	SetFilter(query string)
 	SetAllNamespaces(all bool)
 	GetSelectedYAML() (string, error)

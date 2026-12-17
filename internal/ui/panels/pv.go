@@ -33,10 +33,6 @@ func NewPVPanel(client *k8s.Client, styles *theme.Styles) *PVPanel {
 	}
 }
 
-func (p *PVPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *PVPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -47,11 +43,6 @@ func (p *PVPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -173,10 +164,8 @@ func (p *PVPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *PVPanel) Refresh() tea.Cmd {
+func (p *PVPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		pvs, err := p.client.Clientset().
 			CoreV1().
 			PersistentVolumes().

@@ -33,10 +33,6 @@ func NewDeploymentsPanel(client *k8s.Client, styles *theme.Styles) *DeploymentsP
 	}
 }
 
-func (p *DeploymentsPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *DeploymentsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -108,11 +104,6 @@ func (p *DeploymentsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -233,10 +224,8 @@ func (p *DeploymentsPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *DeploymentsPanel) Refresh() tea.Cmd {
+func (p *DeploymentsPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			deployments []appsv1.Deployment
 			err         error

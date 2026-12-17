@@ -33,10 +33,6 @@ func NewNamespacesPanel(client *k8s.Client, styles *theme.Styles) *NamespacesPan
 	}
 }
 
-func (p *NamespacesPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *NamespacesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -44,12 +40,9 @@ func (p *NamespacesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		case key.Matches(msg, panelKeys.Enter):
 			if p.Cursor() < len(p.filtered) {
 				ns := p.filtered[p.Cursor()]
-				p.client.SetNamespace(ns.Name)
 
 				return p, func() tea.Msg {
-					return StatusWithRefreshMsg{
-						Message: fmt.Sprintf("Switched to namespace: %s", ns.Name),
-					}
+					return NamespaceSelectedMsg{Namespace: ns.Name}
 				}
 			}
 		default:
@@ -61,11 +54,6 @@ func (p *NamespacesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -148,10 +136,8 @@ func (p *NamespacesPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *NamespacesPanel) Refresh() tea.Cmd {
+func (p *NamespacesPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		namespaces, err := p.client.ListNamespaces(ctx)
 		if err != nil {
 			return ErrorMsg{Error: err}

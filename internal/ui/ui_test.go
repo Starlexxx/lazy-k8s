@@ -1050,30 +1050,12 @@ func TestLoadRevisionDiffWithRevisions(t *testing.T) {
 
 // createTestModel builds a minimal Model with real panels for global search tests.
 func createTestModel() *Model {
-	styles := theme.NewStyles(&getTestConfig().Theme)
-	keys := theme.NewKeyMap()
-	fakeClientset := fake.NewSimpleClientset()
-	client := k8s.NewTestClient(fakeClientset)
+	cfg := getTestConfig()
+	cfg.Panels.Visible = []string{"pods", "deployments"}
+	m := NewModel(k8s.NewTestClient(fake.NewSimpleClientset()), cfg)
+	m.Update(tea.WindowSizeMsg{Width: testTerminalWidth, Height: testTerminalHeight})
 
-	podsPanel := panels.NewPodsPanel(client, styles)
-	deploysPanel := panels.NewDeploymentsPanel(client, styles)
-
-	historyStore := components.NewHistoryStore()
-
-	return &Model{
-		styles:       styles,
-		keys:         keys,
-		k8sClient:    client,
-		viewMode:     ViewNormal,
-		diffView:     components.NewDiffViewer(styles),
-		globalSearch: components.NewGlobalSearch(styles),
-		historyStore: historyStore,
-		historyView:  components.NewHistoryViewer(styles, historyStore),
-		panels:       []panels.Panel{podsPanel, deploysPanel},
-		portForwards: make(map[string]*k8s.PortForwarder),
-		width:        testTerminalWidth,
-		height:       testTerminalHeight,
-	}
+	return m
 }
 
 func TestMetricsUpdateReachesPodAndNodePanels(t *testing.T) {
@@ -1088,7 +1070,7 @@ func TestMetricsUpdateReachesPodAndNodePanels(t *testing.T) {
 
 	for _, panel := range m.panels {
 		panel.SetSize(wideTerminalWidth, m.height)
-		m.Update(panel.Refresh()())
+		m.Update(panel.Refresh(t.Context())())
 	}
 
 	m.Update(panels.MetricsMsg{
@@ -2066,11 +2048,9 @@ func TestRestartRequestMsgHandling(t *testing.T) {
 		t.Fatal("expected command from restart request")
 	}
 
-	result := cmd()
-
-	_, ok := result.(panels.StatusWithRefreshMsg)
-	if !ok {
-		t.Fatalf("expected StatusWithRefreshMsg, got %T", result)
+	_, refresh := m.Update(cmd())
+	if refresh == nil || !strings.Contains(m.View(), "Restarted deployment: nginx") {
+		t.Fatalf("expected restart status and panel refresh, got:\n%s", m.View())
 	}
 }
 

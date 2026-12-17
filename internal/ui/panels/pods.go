@@ -39,10 +39,6 @@ func NewPodsPanel(client *k8s.Client, styles *theme.Styles) *PodsPanel {
 	}
 }
 
-func (p *PodsPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *PodsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -102,11 +98,6 @@ func (p *PodsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.metrics = msg.Pods
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -303,10 +294,8 @@ func (p *PodsPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *PodsPanel) Refresh() tea.Cmd {
+func (p *PodsPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			pods []corev1.Pod
 			err  error

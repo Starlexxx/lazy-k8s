@@ -33,10 +33,6 @@ func NewIngressPanel(client *k8s.Client, styles *theme.Styles) *IngressPanel {
 	}
 }
 
-func (p *IngressPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *IngressPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -47,11 +43,6 @@ func (p *IngressPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -214,10 +205,8 @@ func (p *IngressPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *IngressPanel) Refresh() tea.Cmd {
+func (p *IngressPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			ingresses *networkingv1.IngressList
 			err       error

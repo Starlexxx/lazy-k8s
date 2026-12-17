@@ -1,11 +1,78 @@
 package k8s
 
 import (
+	"path/filepath"
 	"testing"
 
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestSwitchContextKeepsKubeconfig(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig := func(namespace string) string {
+		t.Helper()
+
+		cfg := api.Config{
+			CurrentContext: "start",
+			Clusters:       map[string]*api.Cluster{"local": {Server: "https://127.0.0.1"}},
+			Contexts: map[string]*api.Context{
+				"start":  {Cluster: "local"},
+				"target": {Cluster: "local", Namespace: namespace},
+			},
+		}
+
+		path := filepath.Join(dir, namespace)
+		if err := clientcmd.WriteToFile(cfg, path); err != nil {
+			t.Fatal(err)
+		}
+
+		return path
+	}
+
+	t.Setenv("KUBECONFIG", writeConfig("ambient"))
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+
+	for _, tt := range []struct {
+		path string
+		want string
+	}{
+		{writeConfig("explicit"), "explicit"},
+		{"", "ambient"},
+	} {
+		t.Run(tt.want, func(t *testing.T) {
+			client, err := NewClient(tt.path, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := client.CurrentNamespace(); got != "default" {
+				t.Fatalf("namespace without a context override = %q, want default", got)
+			}
+
+			if err := client.SwitchContext("target"); err != nil {
+				t.Fatal(err)
+			}
+
+			if client.CurrentContext() != "target" || client.CurrentNamespace() != tt.want ||
+				client.Kubeconfig() != tt.path {
+				t.Fatalf("unexpected context, namespace or kubeconfig: %q, %q, %q",
+					client.CurrentContext(), client.CurrentNamespace(), client.Kubeconfig())
+			}
+
+			active := client.Clientset()
+			if err := client.SwitchContext("missing"); err == nil {
+				t.Fatal("expected an error for a missing context")
+			}
+
+			if client.Clientset() != active || client.CurrentContext() != "target" ||
+				client.CurrentNamespace() != tt.want || client.Kubeconfig() != tt.path {
+				t.Fatal("failed switch changed the active session")
+			}
+		})
+	}
+}
 
 func TestClientSetNamespace(t *testing.T) {
 	client := &Client{

@@ -34,7 +34,13 @@ func (h *Header) View(width int) string {
 	title := h.styles.HeaderTitle.Render("lazy-k8s")
 
 	contextInfo := h.styles.HeaderContext.Render(fmt.Sprintf("Context: %s", h.context))
-	nsInfo := h.styles.HeaderNamespace.Render(fmt.Sprintf("Namespace: %s", h.namespace))
+
+	namespace := "All namespaces"
+	if h.namespace != "" {
+		namespace = "Namespace: " + h.namespace
+	}
+
+	nsInfo := h.styles.HeaderNamespace.Render(namespace)
 	helpHint := h.styles.HeaderHelp.Render("? for help")
 
 	// Calculate spacing

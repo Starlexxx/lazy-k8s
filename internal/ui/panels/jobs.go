@@ -33,10 +33,6 @@ func NewJobsPanel(client *k8s.Client, styles *theme.Styles) *JobsPanel {
 	}
 }
 
-func (p *JobsPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *JobsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -47,11 +43,6 @@ func (p *JobsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -170,10 +161,8 @@ func (p *JobsPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *JobsPanel) Refresh() tea.Cmd {
+func (p *JobsPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			jobs *batchv1.JobList
 			err  error

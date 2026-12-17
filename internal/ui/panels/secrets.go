@@ -32,10 +32,6 @@ func NewSecretsPanel(client *k8s.Client, styles *theme.Styles) *SecretsPanel {
 	}
 }
 
-func (p *SecretsPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *SecretsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -46,11 +42,6 @@ func (p *SecretsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -134,10 +125,8 @@ func (p *SecretsPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *SecretsPanel) Refresh() tea.Cmd {
+func (p *SecretsPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			secrets []corev1.Secret
 			err     error

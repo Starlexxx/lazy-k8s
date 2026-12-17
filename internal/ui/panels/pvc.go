@@ -33,10 +33,6 @@ func NewPVCPanel(client *k8s.Client, styles *theme.Styles) *PVCPanel {
 	}
 }
 
-func (p *PVCPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *PVCPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -47,11 +43,6 @@ func (p *PVCPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -179,10 +170,8 @@ func (p *PVCPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *PVCPanel) Refresh() tea.Cmd {
+func (p *PVCPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			pvcs *corev1.PersistentVolumeClaimList
 			err  error

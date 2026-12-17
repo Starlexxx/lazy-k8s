@@ -33,10 +33,6 @@ func NewEventsPanel(client *k8s.Client, styles *theme.Styles) *EventsPanel {
 	}
 }
 
-func (p *EventsPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *EventsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -62,11 +58,6 @@ func (p *EventsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -204,10 +195,8 @@ func (p *EventsPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *EventsPanel) Refresh() tea.Cmd {
+func (p *EventsPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			events []corev1.Event
 			err    error

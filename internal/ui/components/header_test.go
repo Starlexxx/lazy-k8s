@@ -97,6 +97,22 @@ func TestHeaderViewNarrowWidth(t *testing.T) {
 	}
 }
 
+func TestHeaderAllNamespaces(t *testing.T) {
+	header := NewHeader(createTestStyles(), "dev", "")
+
+	view := header.View(testWideWidth)
+	if !strings.Contains(view, "All namespaces") || strings.Contains(view, "Namespace:") {
+		t.Errorf("expected all namespaces in header: %s", view)
+	}
+
+	header.SetNamespace("apps")
+
+	view = header.View(testWideWidth)
+	if !strings.Contains(view, "Namespace: apps") || strings.Contains(view, "All namespaces") {
+		t.Errorf("expected only the selected namespace in header: %s", view)
+	}
+}
+
 func TestHeaderViewZeroWidth(t *testing.T) {
 	styles := createTestStyles()
 	header := NewHeader(styles, "context", "namespace")

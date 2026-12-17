@@ -63,6 +63,11 @@ const (
 
 type metricsTickMsg time.Time
 
+type sessionMsg struct {
+	ctx context.Context
+	msg tea.Msg
+}
+
 type Model struct {
 	// Core dependencies
 	k8sClient *k8s.Client
@@ -101,6 +106,8 @@ type Model struct {
 	searchQuery  string
 
 	// Context/namespace switching
+	sessionCtx         context.Context
+	cancelSession      context.CancelFunc
 	contextList        []string
 	namespaceList      []string
 	selectIdx          int
@@ -133,7 +140,6 @@ func NewModel(client *k8s.Client, cfg *config.Config) *Model {
 	keys := theme.NewKeyMap()
 
 	m := &Model{
-		k8sClient:    client,
 		config:       cfg,
 		styles:       styles,
 		keys:         keys,
@@ -141,7 +147,6 @@ func NewModel(client *k8s.Client, cfg *config.Config) *Model {
 		portForwards: make(map[string]*k8s.PortForwarder),
 	}
 
-	m.header = components.NewHeader(styles, client.CurrentContext(), client.CurrentNamespace())
 	m.statusBar = components.NewStatusBar(styles)
 	m.help = components.NewHelp(styles, keys)
 	m.confirm = components.NewConfirm(styles)
@@ -154,15 +159,52 @@ func NewModel(client *k8s.Client, cfg *config.Config) *Model {
 	m.historyStore = components.NewHistoryStore()
 	m.historyView = components.NewHistoryViewer(styles, m.historyStore)
 
-	// Initialize metrics client (optional - may fail if metrics-server not installed)
-	metricsClient, err := client.NewMetricsClient()
-	if err == nil {
-		m.metricsClient = metricsClient
-	}
-
-	m.initPanels()
+	m.useContext(client)
 
 	return m
+}
+
+func (m *Model) useContext(client *k8s.Client) {
+	if m.config.Namespace != "" {
+		client.SetNamespace(m.config.Namespace)
+	}
+
+	m.metricsClient, _ = client.NewMetricsClient()
+	m.resetSession(client, m.showAllNs)
+}
+
+func (m *Model) resetSession(client *k8s.Client, allNamespaces bool) {
+	if m.cancelSession != nil {
+		m.cancelSession()
+		m.logView.Stop()
+	}
+
+	m.sessionCtx, m.cancelSession = context.WithCancel(context.Background())
+	m.k8sClient = client
+	m.showAllNs = allNamespaces
+
+	namespace := client.CurrentNamespace()
+	if allNamespaces {
+		namespace = metav1.NamespaceAll
+	}
+
+	m.header = components.NewHeader(m.styles, client.CurrentContext(), namespace)
+	m.globalSearchResults = nil
+	m.initPanels()
+	m.updatePanelSizes()
+}
+
+// Cancellation stops in-flight reads, but a completed result may already be queued.
+func (m *Model) sessionCmd(cmd tea.Cmd) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+
+	ctx := m.sessionCtx
+
+	return func() tea.Msg {
+		return sessionMsg{ctx: ctx, msg: cmd()}
+	}
 }
 
 func (m *Model) initPanels() {
@@ -209,26 +251,29 @@ func (m *Model) initPanels() {
 		}
 	}
 
-	if len(m.panels) > 0 {
-		m.panels[0].SetFocused(true)
+	for i, panel := range m.panels {
+		panel.SetFocused(i == m.activePanelIdx)
+		panel.SetAllNamespaces(m.showAllNs)
 	}
 }
 
 func (m *Model) Init() tea.Cmd {
-	var cmds []tea.Cmd
+	return tea.Batch(m.loadSession(), m.metricsTickCmd())
+}
 
-	for _, panel := range m.panels {
-		cmds = append(cmds, panel.Init())
-	}
-
-	if m.metricsClient != nil {
-		cmds = append(cmds, m.fetchMetrics(), m.metricsTickCmd())
-	}
-
-	return tea.Batch(cmds...)
+func (m *Model) loadSession() tea.Cmd {
+	return tea.Batch(m.refreshAllPanels(), m.fetchMetrics())
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if scoped, ok := msg.(sessionMsg); ok {
+		if scoped.ctx != m.sessionCtx {
+			return m, nil
+		}
+
+		msg = scoped.msg
+	}
+
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
@@ -299,7 +344,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.confirm.Done() {
 				m.viewMode = ViewNormal
 				if m.confirm.Confirmed() {
-					return m, m.confirm.Action()
+					return m, m.sessionCmd(m.confirm.Action())
 				}
 			}
 
@@ -335,7 +380,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 			m.historyView, cmd = m.historyView.Update(msg)
 
-			return m, cmd
+			return m, m.sessionCmd(cmd)
 
 		case ViewNormal:
 			// Fall through to normal key handling below
@@ -372,6 +417,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		switch {
 		case key.Matches(msg, m.keys.Quit):
+			m.cancelSession()
 			m.stopAllPortForwards()
 
 			return m, tea.Quit
@@ -428,15 +474,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.refreshAllPanels()
 
 		case key.Matches(msg, m.keys.AllNamespace):
-			m.showAllNs = !m.showAllNs
-			m.statusBar.SetMessage(fmt.Sprintf("All namespaces: %v", m.showAllNs))
+			m.resetSession(m.k8sClient, !m.showAllNs)
+			m.statusBar.Clear()
 
-			for _, panel := range m.panels {
-				panel.SetAllNamespaces(m.showAllNs)
-				cmds = append(cmds, panel.Refresh())
-			}
-
-			return m, tea.Batch(cmds...)
+			return m, m.loadSession()
 
 		case key.Matches(msg, m.keys.Yaml):
 			return m.showYaml()
@@ -472,7 +513,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				panel, cmd := m.panels[m.activePanelIdx].Update(msg)
 				m.panels[m.activePanelIdx] = panel
 
-				return m, cmd
+				return m, m.sessionCmd(cmd)
 			}
 		}
 
@@ -484,16 +525,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case panels.RefreshMsg:
-		for i, panel := range m.panels {
+		for _, panel := range m.panels {
 			if panel.Title() == msg.PanelName {
-				newPanel, cmd := panel.Update(msg)
-				m.panels[i] = newPanel
-
-				cmds = append(cmds, cmd)
+				cmds = append(cmds, m.sessionCmd(panel.Refresh(m.sessionCtx)))
 			}
 		}
 
 		return m, tea.Batch(cmds...)
+
+	case panels.NamespaceSelectedMsg:
+		return m, m.selectNamespace(msg.Namespace)
 
 	case panels.ErrorMsg:
 		m.lastError = msg.Error.Error()
@@ -513,7 +554,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case panels.StatusWithRefreshMsg:
 		m.lastStatus = msg.Message
 		m.statusBar.SetMessage(m.lastStatus)
-		m.header.SetNamespace(m.k8sClient.CurrentNamespace())
 
 		return m, m.refreshAllPanels()
 
@@ -526,7 +566,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			action := m.pendingInputAction
 			m.pendingInputAction = nil
 
-			return m, action(msg.Value)
+			return m, m.sessionCmd(action(msg.Value))
 		}
 
 		return m, nil
@@ -577,7 +617,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case panels.DiffRequestMsg:
-		return m, m.loadRevisionDiff(msg.Namespace, msg.DeploymentName)
+		return m, m.sessionCmd(m.loadRevisionDiff(msg.Namespace, msg.DeploymentName))
 
 	case diffLoadedMsg:
 		m.diffView.SetContent(msg.title, msg.oldYAML, msg.newYAML)
@@ -694,24 +734,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case panels.RestartDeploymentRequestMsg:
-		return m, m.restartDeployment(msg.Namespace, msg.DeploymentName)
+		return m, m.sessionCmd(m.restartDeployment(msg.Namespace, msg.DeploymentName))
 
 	case panels.RestartStatefulSetRequestMsg:
-		return m, m.restartStatefulSet(msg.Namespace, msg.StatefulSetName)
+		return m, m.sessionCmd(m.restartStatefulSet(msg.Namespace, msg.StatefulSetName))
 
 	case panels.RestartDaemonSetRequestMsg:
-		return m, m.restartDaemonSet(msg.Namespace, msg.DaemonSetName)
+		return m, m.sessionCmd(m.restartDaemonSet(msg.Namespace, msg.DaemonSetName))
 
 	case panels.ToggleSuspendCronJobRequestMsg:
-		return m, m.toggleSuspendCronJob(
+		return m, m.sessionCmd(m.toggleSuspendCronJob(
 			msg.Namespace, msg.CronJobName, msg.CurrentSuspend,
-		)
+		))
 
 	case panels.TriggerCronJobRequestMsg:
-		return m, m.triggerCronJob(msg.Namespace, msg.CronJobName)
+		return m, m.sessionCmd(m.triggerCronJob(msg.Namespace, msg.CronJobName))
 
 	case components.UndoRequestMsg:
-		return m, m.handleUndo(msg.RecordID)
+		return m, m.sessionCmd(m.handleUndo(msg.RecordID))
 	}
 
 	// Update ALL panels so they can process their respective loaded messages
@@ -721,7 +761,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.panels[i] = panel
 
 		if cmd != nil {
-			cmds = append(cmds, cmd)
+			cmds = append(cmds, m.sessionCmd(cmd))
 		}
 	}
 
@@ -762,14 +802,11 @@ func (m *Model) View() string {
 }
 
 func (m *Model) renderNormalView() string {
-	m.header.SetContext(m.k8sClient.CurrentContext())
-	m.header.SetNamespace(m.k8sClient.CurrentNamespace())
 	header := m.header.View(m.width)
-
 	statusBar := m.statusBar.View(m.width)
 
 	minPanelRows := m.styles.Panel.GetVerticalFrameSize() + 1
-	panelHeight := max(m.height-headerRows-statusBarRows, minPanelRows)
+	panelHeight := max(m.height-lipgloss.Height(header)-lipgloss.Height(statusBar), minPanelRows)
 
 	var searchView string
 
@@ -778,7 +815,10 @@ func (m *Model) renderNormalView() string {
 		panelHeight -= searchBarRows
 	}
 
-	panelsView := m.renderPanels(m.width, panelHeight)
+	// Bubble Tea drops the top of an oversized frame, including the active context.
+	panelsView := lipgloss.NewStyle().
+		MaxHeight(panelHeight).
+		Render(m.renderPanels(m.width, panelHeight))
 
 	var b strings.Builder
 	b.WriteString(header)
@@ -966,7 +1006,9 @@ func (m *Model) updatePanelSizes() {
 		return
 	}
 
-	contentRows := m.height - headerRows - statusBarRows - m.styles.Panel.GetVerticalFrameSize()
+	barRows := headerRows + m.styles.Header.GetVerticalFrameSize() +
+		statusBarRows + m.styles.StatusBar.GetVerticalFrameSize()
+	contentRows := m.height - barRows - m.styles.Panel.GetVerticalFrameSize()
 
 	if m.zoomed {
 		panelHeight := max(contentRows, 1)
@@ -1044,7 +1086,7 @@ func (m *Model) startContextSwitch() (*Model, tea.Cmd) {
 }
 
 func (m *Model) startNamespaceSwitch() (*Model, tea.Cmd) {
-	nsList, err := m.k8sClient.ListNamespaces(context.Background())
+	nsList, err := m.k8sClient.ListNamespaces(m.sessionCtx)
 	if err != nil {
 		m.statusBar.SetError(fmt.Sprintf("Failed to list namespaces: %v", err))
 
@@ -1139,29 +1181,35 @@ func (m *Model) handleContextSwitch(msg tea.KeyMsg) (*Model, tea.Cmd) {
 	return m.handleListSelect(msg, m.contextList, func(ctx string) (*Model, tea.Cmd) {
 		m.viewMode = ViewNormal
 
-		if err := m.k8sClient.SwitchContext(ctx); err != nil {
+		client := *m.k8sClient
+		if err := client.SwitchContext(ctx); err != nil {
 			m.statusBar.SetError(fmt.Sprintf("Failed to switch context: %v", err))
 
 			return m, nil
 		}
 
-		m.header.SetContext(ctx)
-		m.header.SetNamespace(m.k8sClient.CurrentNamespace())
+		m.useContext(&client)
 		m.statusBar.SetMessage(fmt.Sprintf("Switched to context: %s", ctx))
 
-		return m, m.refreshAllPanels()
+		return m, m.loadSession()
 	})
 }
 
 func (m *Model) handleNamespaceSwitch(msg tea.KeyMsg) (*Model, tea.Cmd) {
 	return m.handleListSelect(msg, m.namespaceList, func(ns string) (*Model, tea.Cmd) {
-		m.k8sClient.SetNamespace(ns)
-		m.header.SetNamespace(ns)
-		m.statusBar.SetMessage(fmt.Sprintf("Switched to namespace: %s", ns))
 		m.viewMode = ViewNormal
 
-		return m, m.refreshAllPanels()
+		return m, m.selectNamespace(ns)
 	})
+}
+
+func (m *Model) selectNamespace(ns string) tea.Cmd {
+	client := *m.k8sClient
+	client.SetNamespace(ns)
+	m.resetSession(&client, false)
+	m.statusBar.SetMessage(fmt.Sprintf("Switched to namespace: %s", ns))
+
+	return m.loadSession()
 }
 
 // applySwitchFilter filters the source list by the current switchFilter
@@ -1233,7 +1281,7 @@ func (m *Model) showLogs() (*Model, tea.Cmd) {
 		m.viewMode = ViewLogs
 		cmd := m.logView.Start(m.k8sClient, pod.Namespace, pod.Name, "")
 
-		return m, cmd
+		return m, m.sessionCmd(cmd)
 	}
 
 	kind, name, namespace, selector, ok := workloadLogTarget(activePanel.SelectedItem())
@@ -1252,7 +1300,7 @@ func (m *Model) showLogs() (*Model, tea.Cmd) {
 	m.viewMode = ViewLogs
 	cmd := m.logView.StartMulti(m.k8sClient, namespace, kind, name, selector)
 
-	return m, cmd
+	return m, m.sessionCmd(cmd)
 }
 
 // workloadLogTarget extracts the workload kind/name/namespace/selector for a
@@ -1386,11 +1434,18 @@ func parseReplicaCount(
 	return int32(replicas), nil
 }
 
+// A queued write must still target the client that was active when it was requested.
+func (m *Model) clientCmd(run func(context.Context, *k8s.Client) tea.Msg) tea.Cmd {
+	client := m.k8sClient
+
+	return func() tea.Msg { return run(context.Background(), client) }
+}
+
 func (m *Model) scaleDeployment(
 	namespace, name, replicaStr string,
 	currentReplicas int32,
 ) tea.Cmd {
-	return func() tea.Msg {
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
 		replicas, errMsg := parseReplicaCount(
 			replicaStr, 0, ErrInvalidReplicaCount,
 		)
@@ -1398,9 +1453,7 @@ func (m *Model) scaleDeployment(
 			return errMsg
 		}
 
-		ctx := context.Background()
-
-		err := m.k8sClient.ScaleDeployment(
+		err := client.ScaleDeployment(
 			ctx, namespace, name, replicas,
 		)
 		if err != nil {
@@ -1428,13 +1481,12 @@ func (m *Model) scaleDeployment(
 				"Scaled %s to %d replicas", name, replicas,
 			),
 		}
-	}
+	})
 }
 
 func (m *Model) rollbackDeployment(namespace, name string) tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
-		if err := m.k8sClient.RollbackDeployment(ctx, namespace, name); err != nil {
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
+		if err := client.RollbackDeployment(ctx, namespace, name); err != nil {
 			return panels.ErrorMsg{
 				Error: fmt.Errorf("failed to rollback deployment: %w", err),
 			}
@@ -1452,16 +1504,16 @@ func (m *Model) rollbackDeployment(namespace, name string) tea.Cmd {
 		return panels.StatusWithRefreshMsg{
 			Message: fmt.Sprintf("Rolled back %s to previous revision", name),
 		}
-	}
+	})
 }
 
 func (m *Model) loadRevisionDiff(namespace, name string) tea.Cmd {
 	const requiredRevisions = 2
 
-	return func() tea.Msg {
-		ctx := context.Background()
+	ctx, client := m.sessionCtx, m.k8sClient
 
-		revisions, err := m.k8sClient.ListDeploymentRevisions(ctx, namespace, name)
+	return func() tea.Msg {
+		revisions, err := client.ListDeploymentRevisions(ctx, namespace, name)
 		if err != nil {
 			return panels.ErrorMsg{
 				Error: fmt.Errorf("failed to list revisions: %w", err),
@@ -1478,7 +1530,7 @@ func (m *Model) loadRevisionDiff(namespace, name string) tea.Cmd {
 		}
 
 		// Compare the two most recent revisions (current vs previous)
-		currentYAML, err := m.k8sClient.GetRevisionYAML(
+		currentYAML, err := client.GetRevisionYAML(
 			ctx, namespace, name, revisions[0].Revision,
 		)
 		if err != nil {
@@ -1487,7 +1539,7 @@ func (m *Model) loadRevisionDiff(namespace, name string) tea.Cmd {
 			}
 		}
 
-		previousYAML, err := m.k8sClient.GetRevisionYAML(
+		previousYAML, err := client.GetRevisionYAML(
 			ctx, namespace, name, revisions[1].Revision,
 		)
 		if err != nil {
@@ -1515,7 +1567,7 @@ func (m *Model) scaleStatefulSet(
 	namespace, name, replicaStr string,
 	currentReplicas int32,
 ) tea.Cmd {
-	return func() tea.Msg {
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
 		replicas, errMsg := parseReplicaCount(
 			replicaStr, 0, ErrInvalidReplicaCount,
 		)
@@ -1523,9 +1575,7 @@ func (m *Model) scaleStatefulSet(
 			return errMsg
 		}
 
-		ctx := context.Background()
-
-		err := m.k8sClient.ScaleStatefulSet(
+		err := client.ScaleStatefulSet(
 			ctx, namespace, name, replicas,
 		)
 		if err != nil {
@@ -1555,14 +1605,14 @@ func (m *Model) scaleStatefulSet(
 				"Scaled %s to %d replicas", name, replicas,
 			),
 		}
-	}
+	})
 }
 
 func (m *Model) updateHPAMinReplicas(
 	namespace, name, replicaStr string,
 	currentMin int32,
 ) tea.Cmd {
-	return func() tea.Msg {
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
 		replicas, errMsg := parseReplicaCount(
 			replicaStr, 1, ErrMinReplicasTooLow,
 		)
@@ -1570,9 +1620,7 @@ func (m *Model) updateHPAMinReplicas(
 			return errMsg
 		}
 
-		ctx := context.Background()
-
-		err := m.k8sClient.UpdateHPAMinReplicas(
+		err := client.UpdateHPAMinReplicas(
 			ctx, namespace, name, replicas,
 		)
 		if err != nil {
@@ -1602,14 +1650,14 @@ func (m *Model) updateHPAMinReplicas(
 				"Updated %s min replicas to %d", name, replicas,
 			),
 		}
-	}
+	})
 }
 
 func (m *Model) updateHPAMaxReplicas(
 	namespace, name, replicaStr string,
 	currentMax int32,
 ) tea.Cmd {
-	return func() tea.Msg {
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
 		replicas, errMsg := parseReplicaCount(
 			replicaStr, 1, ErrMaxReplicasTooLow,
 		)
@@ -1617,9 +1665,7 @@ func (m *Model) updateHPAMaxReplicas(
 			return errMsg
 		}
 
-		ctx := context.Background()
-
-		err := m.k8sClient.UpdateHPAMaxReplicas(
+		err := client.UpdateHPAMaxReplicas(
 			ctx, namespace, name, replicas,
 		)
 		if err != nil {
@@ -1649,11 +1695,11 @@ func (m *Model) updateHPAMaxReplicas(
 				"Updated %s max replicas to %d", name, replicas,
 			),
 		}
-	}
+	})
 }
 
 func (m *Model) startPortForward(namespace, podName, portSpec string) tea.Cmd {
-	return func() tea.Msg {
+	return m.clientCmd(func(_ context.Context, client *k8s.Client) tea.Msg {
 		var localPort, remotePort int
 
 		_, err := fmt.Sscanf(portSpec, "%d:%d", &localPort, &remotePort)
@@ -1678,7 +1724,7 @@ func (m *Model) startPortForward(namespace, podName, portSpec string) tea.Cmd {
 			ReadyCh:    readyCh,
 		}
 
-		pf, err := m.k8sClient.NewPortForwarder(opts)
+		pf, err := client.NewPortForwarder(opts)
 		if err != nil {
 			return panels.ErrorMsg{Error: fmt.Errorf("failed to create port forwarder: %w", err)}
 		}
@@ -1708,7 +1754,7 @@ func (m *Model) startPortForward(namespace, podName, portSpec string) tea.Cmd {
 				localPort, podName, remotePort,
 			),
 		}
-	}
+	})
 }
 
 func (m *Model) stopAllPortForwards() {
@@ -1722,7 +1768,7 @@ func (m *Model) refreshAllPanels() tea.Cmd {
 	var cmds []tea.Cmd
 
 	for _, panel := range m.panels {
-		cmds = append(cmds, panel.Refresh())
+		cmds = append(cmds, m.sessionCmd(panel.Refresh(m.sessionCtx)))
 	}
 
 	return tea.Batch(cmds...)
@@ -1748,15 +1794,14 @@ func (m *Model) execIntoPod(namespace, podName, container string) tea.Cmd {
 
 	args := []string{
 		"exec", "-it",
-		"-n", namespace,
 		podName,
 		"-c", container,
 		"--", "/bin/sh", "-c",
 		"if command -v bash > /dev/null; then exec bash; else exec sh; fi",
 	}
 
-	return tea.ExecProcess(
-		newKubectlCmd(args...),
+	return m.execProcess(
+		m.newKubectlCmd(namespace, args...),
 		func(err error) tea.Msg {
 			if err != nil {
 				return panels.ErrorMsg{
@@ -1829,13 +1874,15 @@ func (m *Model) editResource() (*Model, tea.Cmd) {
 	}
 
 	activePanel := m.panels[m.activePanelIdx]
-	name := activePanel.SelectedName()
 
-	if name == "" {
+	item, ok := activePanel.SelectedItem().(metav1.Object)
+	if !ok {
 		m.statusBar.SetMessage("No resource selected")
 
 		return m, nil
 	}
+
+	name, ns := item.GetName(), item.GetNamespace()
 
 	yamlContent, err := activePanel.GetSelectedYAML()
 	if err != nil {
@@ -1882,19 +1929,19 @@ func (m *Model) editResource() (*Model, tea.Cmd) {
 		editor = "vim"
 	}
 
-	cmd := exec.Command(editor, tmpFile) //nolint:gosec,noctx
+	cmd := exec.CommandContext(m.sessionCtx, editor, tmpFile) //nolint:gosec
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
-	return m, tea.ExecProcess(cmd, func(err error) tea.Msg {
+	applyCmd := m.newKubectlCmd(ns, "apply", "-f", tmpFile)
+
+	return m, m.execProcess(cmd, func(err error) tea.Msg {
 		defer func() { _ = os.Remove(tmpFile) }()
 
 		if err != nil {
 			return panels.ErrorMsg{Error: fmt.Errorf("editor failed: %w", err)}
 		}
-
-		applyCmd := exec.Command("kubectl", "apply", "-f", tmpFile) //nolint:gosec,noctx
 
 		output, err := applyCmd.CombinedOutput()
 		if err != nil {
@@ -1902,8 +1949,6 @@ func (m *Model) editResource() (*Model, tea.Cmd) {
 				Error: fmt.Errorf("%w: %s", ErrApplyFailed, strings.TrimSpace(string(output))),
 			}
 		}
-
-		ns := m.k8sClient.CurrentNamespace()
 
 		m.historyStore.Add(components.OperationRecord{
 			Type:      components.OpEditResource,
@@ -1920,15 +1965,35 @@ func (m *Model) editResource() (*Model, tea.Cmd) {
 	})
 }
 
-func newKubectlCmd(args ...string) *exec.Cmd {
-	return exec.Command("kubectl", args...) //nolint:noctx
+func (m *Model) newKubectlCmd(namespace string, args ...string) *exec.Cmd {
+	var flags []string
+	if path := m.k8sClient.Kubeconfig(); path != "" {
+		flags = append(flags, "--kubeconfig", path)
+	}
+
+	if name := m.k8sClient.CurrentContext(); name != "" {
+		flags = append(flags, "--context", name)
+	}
+
+	if namespace != "" {
+		flags = append(flags, "-n", namespace)
+	}
+
+	return exec.CommandContext(m.sessionCtx, "kubectl", append(flags, args...)...) //nolint:gosec
+}
+
+// Bubble Tea handles the process message itself; only its callback belongs to Update.
+func (m *Model) execProcess(cmd *exec.Cmd, onExit tea.ExecCallback) tea.Cmd {
+	ctx := m.sessionCtx
+
+	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+		return sessionMsg{ctx: ctx, msg: onExit(err)}
+	})
 }
 
 func (m *Model) restartDeployment(namespace, name string) tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := m.k8sClient.RestartDeployment(ctx, namespace, name)
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
+		err := client.RestartDeployment(ctx, namespace, name)
 		if err != nil {
 			return panels.ErrorMsg{
 				Error: fmt.Errorf(
@@ -1947,14 +2012,12 @@ func (m *Model) restartDeployment(namespace, name string) tea.Cmd {
 		return panels.StatusWithRefreshMsg{
 			Message: fmt.Sprintf("Restarted deployment: %s", name),
 		}
-	}
+	})
 }
 
 func (m *Model) restartStatefulSet(namespace, name string) tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := m.k8sClient.RestartStatefulSet(ctx, namespace, name)
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
+		err := client.RestartStatefulSet(ctx, namespace, name)
 		if err != nil {
 			return panels.ErrorMsg{
 				Error: fmt.Errorf(
@@ -1973,14 +2036,12 @@ func (m *Model) restartStatefulSet(namespace, name string) tea.Cmd {
 		return panels.StatusWithRefreshMsg{
 			Message: fmt.Sprintf("Restarted statefulset: %s", name),
 		}
-	}
+	})
 }
 
 func (m *Model) restartDaemonSet(namespace, name string) tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := m.k8sClient.RestartDaemonSet(ctx, namespace, name)
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
+		err := client.RestartDaemonSet(ctx, namespace, name)
 		if err != nil {
 			return panels.ErrorMsg{
 				Error: fmt.Errorf(
@@ -1999,18 +2060,17 @@ func (m *Model) restartDaemonSet(namespace, name string) tea.Cmd {
 		return panels.StatusWithRefreshMsg{
 			Message: fmt.Sprintf("Restarted daemonset: %s", name),
 		}
-	}
+	})
 }
 
 func (m *Model) toggleSuspendCronJob(
 	namespace, name string,
 	currentSuspend bool,
 ) tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
 		newSuspend := !currentSuspend
 
-		err := m.k8sClient.SuspendCronJob(
+		err := client.SuspendCronJob(
 			ctx, namespace, name, newSuspend,
 		)
 		if err != nil {
@@ -2043,14 +2103,12 @@ func (m *Model) toggleSuspendCronJob(
 		return panels.StatusWithRefreshMsg{
 			Message: fmt.Sprintf("%s cronjob: %s", action, name),
 		}
-	}
+	})
 }
 
 func (m *Model) triggerCronJob(namespace, name string) tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		job, err := m.k8sClient.TriggerCronJob(ctx, namespace, name)
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
+		job, err := client.TriggerCronJob(ctx, namespace, name)
 		if err != nil {
 			return panels.ErrorMsg{
 				Error: fmt.Errorf(
@@ -2071,7 +2129,7 @@ func (m *Model) triggerCronJob(namespace, name string) tea.Cmd {
 		return panels.StatusWithRefreshMsg{
 			Message: fmt.Sprintf("Triggered job: %s", job.Name),
 		}
-	}
+	})
 }
 
 // handleUndo reverses a previously recorded operation when possible.
@@ -2129,10 +2187,8 @@ func (m *Model) undoScaleDeployment(
 	namespace, name string,
 	replicas int32,
 ) tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := m.k8sClient.ScaleDeployment(
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
+		err := client.ScaleDeployment(
 			ctx, namespace, name, replicas,
 		)
 		if err != nil {
@@ -2147,17 +2203,15 @@ func (m *Model) undoScaleDeployment(
 				name, replicas,
 			),
 		}
-	}
+	})
 }
 
 func (m *Model) undoScaleStatefulSet(
 	namespace, name string,
 	replicas int32,
 ) tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := m.k8sClient.ScaleStatefulSet(
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
+		err := client.ScaleStatefulSet(
 			ctx, namespace, name, replicas,
 		)
 		if err != nil {
@@ -2172,17 +2226,15 @@ func (m *Model) undoScaleStatefulSet(
 				name, replicas,
 			),
 		}
-	}
+	})
 }
 
 func (m *Model) undoHPAMinReplicas(
 	namespace, name string,
 	replicas int32,
 ) tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := m.k8sClient.UpdateHPAMinReplicas(
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
+		err := client.UpdateHPAMinReplicas(
 			ctx, namespace, name, replicas,
 		)
 		if err != nil {
@@ -2199,17 +2251,15 @@ func (m *Model) undoHPAMinReplicas(
 				name, replicas,
 			),
 		}
-	}
+	})
 }
 
 func (m *Model) undoHPAMaxReplicas(
 	namespace, name string,
 	replicas int32,
 ) tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := m.k8sClient.UpdateHPAMaxReplicas(
+	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
+		err := client.UpdateHPAMaxReplicas(
 			ctx, namespace, name, replicas,
 		)
 		if err != nil {
@@ -2226,7 +2276,7 @@ func (m *Model) undoHPAMaxReplicas(
 				name, replicas,
 			),
 		}
-	}
+	})
 }
 
 func (m *Model) metricsTickCmd() tea.Cmd {
@@ -2243,10 +2293,9 @@ func (m *Model) fetchMetrics() tea.Cmd {
 
 	allNamespaces := m.showAllNs
 	namespace := m.k8sClient.CurrentNamespace()
+	ctx := m.sessionCtx
 
-	return func() tea.Msg {
-		ctx := context.Background()
-
+	return m.sessionCmd(func() tea.Msg {
 		var metrics panels.MetricsMsg
 
 		if allNamespaces {
@@ -2258,7 +2307,7 @@ func (m *Model) fetchMetrics() tea.Cmd {
 		metrics.Nodes, _ = client.GetNodeMetrics(ctx)
 
 		return metrics
-	}
+	})
 }
 
 type diffLoadedMsg struct {
