@@ -157,25 +157,6 @@ func (p *SecretsPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *SecretsPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	secret := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.DeleteSecret(ctx, secret.Namespace, secret.Name)
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted secret: %s", secret.Name)}
-	}
-}
-
 func (p *SecretsPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

@@ -161,25 +161,6 @@ func (p *NamespacesPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *NamespacesPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	ns := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.DeleteNamespace(ctx, ns.Name)
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted namespace: %s", ns.Name)}
-	}
-}
-
 func (p *NamespacesPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

@@ -173,25 +173,6 @@ func (p *ServiceAccountsPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *ServiceAccountsPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	sa := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.DeleteServiceAccount(ctx, sa.Namespace, sa.Name)
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted service account: %s", sa.Name)}
-	}
-}
-
 func (p *ServiceAccountsPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

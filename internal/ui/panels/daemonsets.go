@@ -197,25 +197,6 @@ func (p *DaemonSetsPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *DaemonSetsPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	ds := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.DeleteDaemonSet(ctx, ds.Namespace, ds.Name)
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted daemonset: %s", ds.Name)}
-	}
-}
-
 func (p *DaemonSetsPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

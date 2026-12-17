@@ -243,28 +243,6 @@ func (p *IngressPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *IngressPanel) Delete() tea.Cmd {
-	if p.cursor >= len(p.filtered) {
-		return nil
-	}
-
-	ing := p.filtered[p.cursor]
-
-	return func() tea.Msg {
-		ctx := context.Background()
-
-		err := p.client.Clientset().
-			NetworkingV1().
-			Ingresses(ing.Namespace).
-			Delete(ctx, ing.Name, metav1.DeleteOptions{})
-		if err != nil {
-			return ErrorMsg{Error: err}
-		}
-
-		return StatusMsg{Message: fmt.Sprintf("Deleted ingress: %s", ing.Name)}
-	}
-}
-
 func (p *IngressPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {

@@ -283,13 +283,6 @@ func (p *NodesPanel) Refresh() tea.Cmd {
 	}
 }
 
-func (p *NodesPanel) Delete() tea.Cmd {
-	// Nodes cannot be deleted via the API
-	return func() tea.Msg {
-		return StatusMsg{Message: "Cannot delete nodes through the API"}
-	}
-}
-
 func (p *NodesPanel) SelectedItem() any {
 	item := selectedItem(p.filtered, p.cursor)
 	if item == nil {
