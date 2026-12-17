@@ -6,8 +6,8 @@ import (
 
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/utils/ptr"
 )
 
 func (c *Client) ListHPAs(
@@ -69,33 +69,27 @@ func (c *Client) DeleteHPA(ctx context.Context, namespace, name string) error {
 func (c *Client) UpdateHPAMinReplicas(
 	ctx context.Context,
 	namespace, name string,
-	minReplicas int32,
-) error {
-	namespace = c.ns(namespace)
+	update FieldUpdate[int32],
+) (FieldChange[int32], error) {
+	hpas := c.clientset.AutoscalingV2().HorizontalPodAutoscalers(c.ns(namespace))
 
-	patch := fmt.Appendf(nil, `{"spec":{"minReplicas":%d}}`, minReplicas)
-
-	_, err := c.clientset.AutoscalingV2().
-		HorizontalPodAutoscalers(namespace).
-		Patch(ctx, name, types.StrategicMergePatchType, patch, metav1.PatchOptions{})
-
-	return err
+	return patchField(ctx, hpas, name, "minReplicas", update,
+		func(hpa *autoscalingv2.HorizontalPodAutoscaler) int32 {
+			return ptr.Deref(hpa.Spec.MinReplicas, 1)
+		})
 }
 
 func (c *Client) UpdateHPAMaxReplicas(
 	ctx context.Context,
 	namespace, name string,
-	maxReplicas int32,
-) error {
-	namespace = c.ns(namespace)
+	update FieldUpdate[int32],
+) (FieldChange[int32], error) {
+	hpas := c.clientset.AutoscalingV2().HorizontalPodAutoscalers(c.ns(namespace))
 
-	patch := fmt.Appendf(nil, `{"spec":{"maxReplicas":%d}}`, maxReplicas)
-
-	_, err := c.clientset.AutoscalingV2().
-		HorizontalPodAutoscalers(namespace).
-		Patch(ctx, name, types.StrategicMergePatchType, patch, metav1.PatchOptions{})
-
-	return err
+	return patchField(ctx, hpas, name, "maxReplicas", update,
+		func(hpa *autoscalingv2.HorizontalPodAutoscaler) int32 {
+			return hpa.Spec.MaxReplicas
+		})
 }
 
 func GetHPAReplicaCount(hpa *autoscalingv2.HorizontalPodAutoscaler) string {

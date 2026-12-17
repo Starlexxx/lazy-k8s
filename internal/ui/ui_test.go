@@ -1658,71 +1658,58 @@ func TestHistoryViewRendering(t *testing.T) {
 	}
 }
 
-// TestScaleDeploymentRecordsHistory tests that scaling errors
-// don't record history. The fake clientset doesn't support GetScale
-// subresource, so we verify the error path.
-func TestScaleDeploymentRecordsHistory(t *testing.T) {
-	m := createTestModel()
-
-	// Fake clientset doesn't support GetScale, so this will error
-	cmd := m.scaleDeployment("default", "nginx", "5", 3)
-	result := cmd()
-
-	_, ok := result.(panels.ErrorMsg)
-	if !ok {
-		t.Fatalf("expected ErrorMsg from fake client, got %T", result)
+func TestFailedReplicaEditsLeaveHistoryEmpty(t *testing.T) {
+	deployment := panels.ScaleRequestMsg{
+		Namespace:       "default",
+		DeploymentName:  "nginx",
+		CurrentReplicas: 3,
+	}
+	statefulSet := panels.ScaleStatefulSetRequestMsg{
+		Namespace:       "default",
+		StatefulSetName: "redis",
+		CurrentReplicas: 1,
+	}
+	minHPA := panels.EditHPAMinReplicasRequestMsg{
+		Namespace:   "default",
+		HPAName:     "web-hpa",
+		MinReplicas: 1,
+	}
+	maxHPA := panels.EditHPAMaxReplicasRequestMsg{
+		Namespace:   "default",
+		HPAName:     "web-hpa",
+		MaxReplicas: 5,
 	}
 
-	if m.historyStore.Len() != 0 {
-		t.Error("history should not be recorded on error")
-	}
-}
+	for _, tt := range []struct {
+		name    string
+		request tea.Msg
+		value   string
+		want    string
+	}{
+		{"missing deployment", deployment, "5", "not found"},
+		{"invalid deployment replicas", deployment, "abc", "invalid replica count"},
+		{"negative deployment replicas", deployment, "-1", ErrInvalidReplicaCount.Error()},
+		{"missing statefulset", statefulSet, "3", "not found"},
+		{"missing HPA", minHPA, "2", "not found"},
+		{"invalid HPA minimum", minHPA, "0", ErrMinReplicasTooLow.Error()},
+		{"invalid HPA maximum", maxHPA, "0", ErrMaxReplicasTooLow.Error()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := createTestModel()
+			m.Update(tt.request)
 
-// TestScaleDeploymentInvalidInput tests error on bad input.
-func TestScaleDeploymentInvalidInput(t *testing.T) {
-	m := createTestModel()
+			_, cmd := m.Update(components.InputSubmitMsg{Value: tt.value})
+			if cmd == nil {
+				t.Fatal("expected an edit command")
+			}
 
-	cmd := m.scaleDeployment("default", "nginx", "abc", 3)
-	result := cmd()
+			_, refresh := m.Update(cmd())
+			if refresh != nil || m.historyStore.Len() != 0 {
+				t.Fatal("a failed edit must not refresh panels or add history")
+			}
 
-	_, ok := result.(panels.ErrorMsg)
-	if !ok {
-		t.Fatalf("expected ErrorMsg, got %T", result)
-	}
-
-	if m.historyStore.Len() != 0 {
-		t.Error("history should not be recorded on error")
-	}
-}
-
-// TestScaleDeploymentNegativeInput tests error on negative input.
-func TestScaleDeploymentNegativeInput(t *testing.T) {
-	m := createTestModel()
-
-	cmd := m.scaleDeployment("default", "nginx", "-1", 3)
-	result := cmd()
-
-	_, ok := result.(panels.ErrorMsg)
-	if !ok {
-		t.Fatalf("expected ErrorMsg, got %T", result)
-	}
-}
-
-// TestScaleStatefulSetRecordsHistory tests that scaling errors
-// don't record history.
-func TestScaleStatefulSetRecordsHistory(t *testing.T) {
-	m := createTestModel()
-
-	cmd := m.scaleStatefulSet("default", "redis", "3", 1)
-	result := cmd()
-
-	_, ok := result.(panels.ErrorMsg)
-	if !ok {
-		t.Fatalf("expected ErrorMsg from fake client, got %T", result)
-	}
-
-	if m.historyStore.Len() != 0 {
-		t.Error("history should not be recorded on error")
+			requireView(t, m, tt.want)
+		})
 	}
 }
 
@@ -1844,74 +1831,18 @@ func TestRestartDaemonSetRecordsHistory(t *testing.T) {
 	}
 }
 
-// TestToggleSuspendCronJobRecordsHistory tests suspend toggle.
-func TestToggleSuspendCronJobRecordsHistory(t *testing.T) {
+func TestFailedCronJobEditLeavesHistoryEmpty(t *testing.T) {
 	m := createTestModel()
+	_, cmd := m.Update(
+		panels.ToggleSuspendCronJobRequestMsg{Namespace: "default", CronJobName: "cleanup"},
+	)
 
-	cmd := m.toggleSuspendCronJob("default", "cleanup", false)
-	result := cmd()
-
-	// Will fail on fake client without the cronjob, but test the error path.
-	switch result.(type) {
-	case panels.ErrorMsg:
-		if m.historyStore.Len() != 0 {
-			t.Error("history should not be recorded on error")
-		}
-	case panels.StatusWithRefreshMsg:
-		if m.historyStore.Len() != 1 {
-			t.Error("expected 1 history record on success")
-		}
-	default:
-		t.Fatalf("unexpected msg type %T", result)
+	_, refresh := m.Update(cmd())
+	if refresh != nil || m.historyStore.Len() != 0 {
+		t.Fatal("a failed edit must not refresh panels or add history")
 	}
-}
 
-// TestUpdateHPAMinReplicasRecordsHistory tests HPA min update.
-func TestUpdateHPAMinReplicasRecordsHistory(t *testing.T) {
-	m := createTestModel()
-
-	cmd := m.updateHPAMinReplicas("default", "web-hpa", "2", 1)
-	result := cmd()
-
-	// Will fail on fake client, but test error path.
-	switch result.(type) {
-	case panels.ErrorMsg:
-		if m.historyStore.Len() != 0 {
-			t.Error("history should not be recorded on error")
-		}
-	case panels.StatusWithRefreshMsg:
-		if m.historyStore.Len() != 1 {
-			t.Error("expected 1 history record on success")
-		}
-	default:
-		t.Fatalf("unexpected msg type %T", result)
-	}
-}
-
-// TestUpdateHPAMinReplicasInvalidInput tests error on bad input.
-func TestUpdateHPAMinReplicasInvalidInput(t *testing.T) {
-	m := createTestModel()
-
-	cmd := m.updateHPAMinReplicas("default", "hpa", "0", 1)
-	result := cmd()
-
-	_, ok := result.(panels.ErrorMsg)
-	if !ok {
-		t.Fatalf("expected ErrorMsg for 0 min replicas, got %T", result)
-	}
-}
-
-// TestUpdateHPAMaxReplicasInvalidInput tests error on bad input.
-func TestUpdateHPAMaxReplicasInvalidInput(t *testing.T) {
-	m := createTestModel()
-
-	cmd := m.updateHPAMaxReplicas("default", "hpa", "0", 5)
-	result := cmd()
-
-	_, ok := result.(panels.ErrorMsg)
-	if !ok {
-		t.Fatalf("expected ErrorMsg for 0 max replicas, got %T", result)
-	}
+	requireView(t, m, "not found")
 }
 
 // TestParseReplicaCount tests the helper function.
@@ -1952,75 +1883,19 @@ func TestParseReplicaCount(t *testing.T) {
 	}
 }
 
-// TestHandleUndoScaleDeployment tests the undo flow.
-func TestHandleUndoScaleDeployment(t *testing.T) {
+func TestUndoUnavailableRecords(t *testing.T) {
 	m := createTestModel()
+	m.historyStore.Add(components.OperationRecord{Type: components.OpDeleteResource})
+	id := m.historyStore.Add(
+		components.OperationRecord{Type: components.OpScaleDeployment, Undoable: true},
+	)
+	m.historyStore.BeginUndo(id)
+	m.historyStore.FinishUndo(id, nil)
 
-	// Add a history entry directly
-	m.historyStore.Add(components.OperationRecord{
-		Type:      components.OpScaleDeployment,
-		Resource:  "nginx",
-		Namespace: "default",
-		Undoable:  true,
-		UndoData: components.UndoData{
-			PreviousReplicas: 3,
-		},
-	})
-
-	// Undo returns a command (it will fail on fake client, but
-	// the record should still be marked undone)
-	undoCmd := m.handleUndo(0)
-	if undoCmd == nil {
-		t.Fatal("expected undo command")
-	}
-
-	rec, _ := m.historyStore.Get(0)
-	if !rec.Undone {
-		t.Error("expected record to be marked as undone")
-	}
-}
-
-// TestHandleUndoInvalidID tests undo with invalid record ID.
-func TestHandleUndoInvalidID(t *testing.T) {
-	m := createTestModel()
-
-	cmd := m.handleUndo(999)
-	if cmd != nil {
-		t.Error("expected nil cmd for invalid record ID")
-	}
-}
-
-// TestHandleUndoNonUndoable tests undo on non-undoable record.
-func TestHandleUndoNonUndoable(t *testing.T) {
-	m := createTestModel()
-
-	m.historyStore.Add(components.OperationRecord{
-		Type:     components.OpDeleteResource,
-		Resource: "pod",
-		Undoable: false,
-	})
-
-	cmd := m.handleUndo(0)
-	if cmd != nil {
-		t.Error("expected nil cmd for non-undoable record")
-	}
-}
-
-// TestHandleUndoAlreadyUndone tests undo on already-undone record.
-func TestHandleUndoAlreadyUndone(t *testing.T) {
-	m := createTestModel()
-
-	id := m.historyStore.Add(components.OperationRecord{
-		Type:     components.OpScaleDeployment,
-		Resource: "nginx",
-		Undoable: true,
-	})
-
-	m.historyStore.MarkUndone(id)
-
-	cmd := m.handleUndo(id)
-	if cmd != nil {
-		t.Error("expected nil cmd for already-undone record")
+	for _, recordID := range []int{999, 0, id} {
+		if _, cmd := m.Update(components.UndoRequestMsg{RecordID: recordID}); cmd != nil {
+			t.Errorf("unexpected undo command for record %d", recordID)
+		}
 	}
 }
 
@@ -2054,26 +1929,24 @@ func TestRestartRequestMsgHandling(t *testing.T) {
 	}
 }
 
-// TestUndoRequestMsgHandling tests that UndoRequestMsg is handled.
 func TestUndoRequestMsgHandling(t *testing.T) {
 	m := createTestModel()
-
-	// Create a history entry
-	m.historyStore.Add(components.OperationRecord{
+	id := m.historyStore.Add(components.OperationRecord{
 		Type:      components.OpScaleDeployment,
 		Resource:  "nginx",
 		Namespace: "default",
 		Undoable:  true,
-		UndoData: components.UndoData{
-			PreviousReplicas: 3,
-		},
+		Replicas:  k8s.FieldChange[int32]{UID: "uid", Field: "replicas", Before: 3, After: 5},
 	})
 
-	msg := components.UndoRequestMsg{RecordID: 0}
-	_, cmd := m.Update(msg)
-
+	_, cmd := m.Update(components.UndoRequestMsg{RecordID: id})
 	if cmd == nil {
 		t.Fatal("expected command from undo request")
+	}
+
+	rec, _ := m.historyStore.Get(id)
+	if rec.Undone || !rec.UndoPending {
+		t.Fatalf("undo must remain pending until the response: %+v", rec)
 	}
 }
 

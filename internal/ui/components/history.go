@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/Starlexxx/lazy-k8s/internal/k8s"
 )
 
 // OperationType categorizes each recorded operation.
@@ -27,26 +29,21 @@ const (
 	OpTriggerCronJob
 )
 
-// UndoData captures previous state needed to reverse an operation.
-// Uses a flat struct to avoid type assertions (forcetypeassert linter).
-type UndoData struct {
-	PreviousReplicas    int32
-	PreviousSuspend     bool
-	PreviousMinReplicas int32
-	PreviousMaxReplicas int32
-}
-
 // OperationRecord represents a single logged operation.
 type OperationRecord struct {
-	ID        int
-	Type      OperationType
-	Timestamp time.Time
-	Resource  string // e.g. "deployment/nginx"
-	Namespace string
-	Message   string // human-readable summary
-	Undoable  bool
-	UndoData  UndoData
-	Undone    bool
+	ID          int
+	Type        OperationType
+	Timestamp   time.Time
+	Context     string
+	Resource    string
+	Namespace   string
+	Message     string // human-readable summary
+	Undoable    bool
+	Replicas    k8s.FieldChange[int32]
+	Suspend     k8s.FieldChange[bool]
+	UndoPending bool
+	UndoError   string
+	Undone      bool
 }
 
 // HistoryStore is an append-only in-memory log of operations.
@@ -106,13 +103,39 @@ func (h *HistoryStore) Get(id int) (OperationRecord, bool) {
 	return h.records[id], true
 }
 
-// MarkUndone flags a record as having been undone.
-func (h *HistoryStore) MarkUndone(id int) {
+func (h *HistoryStore) BeginUndo(id int) (OperationRecord, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if id >= 0 && id < len(h.records) {
-		h.records[id].Undone = true
+	if id < 0 || id >= len(h.records) {
+		return OperationRecord{}, false
+	}
+
+	rec := &h.records[id]
+	if !rec.Undoable || rec.Undone || rec.UndoPending {
+		return OperationRecord{}, false
+	}
+
+	rec.UndoPending = true
+	rec.UndoError = ""
+
+	return *rec, true
+}
+
+func (h *HistoryStore) FinishUndo(id int, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if id < 0 || id >= len(h.records) || !h.records[id].UndoPending {
+		return
+	}
+
+	rec := &h.records[id]
+	rec.UndoPending = false
+	rec.Undone = err == nil
+
+	if err != nil {
+		rec.UndoError = err.Error()
 	}
 }
 

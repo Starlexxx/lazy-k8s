@@ -393,7 +393,7 @@ func TestIntegration_ScaleDeployment(t *testing.T) {
 	t.Logf("Original replicas: %d", originalReplicas)
 
 	newReplicas := originalReplicas + 1
-	err = client.ScaleDeployment(ctx, "default", "nginx-test", newReplicas)
+	_, err = client.ScaleDeployment(ctx, "default", "nginx-test", Set(newReplicas))
 	if err != nil {
 		t.Fatalf("Failed to scale deployment: %v", err)
 	}
@@ -408,7 +408,7 @@ func TestIntegration_ScaleDeployment(t *testing.T) {
 	t.Logf("Scaled to: %d replicas", *deployment.Spec.Replicas)
 
 	// Restore original state to avoid affecting other tests
-	err = client.ScaleDeployment(ctx, "default", "nginx-test", originalReplicas)
+	_, err = client.ScaleDeployment(ctx, "default", "nginx-test", Set(originalReplicas))
 	if err != nil {
 		t.Fatalf("Failed to scale deployment back: %v", err)
 	}

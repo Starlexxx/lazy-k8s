@@ -7,7 +7,6 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/utils/ptr"
 )
@@ -91,16 +90,16 @@ func (c *Client) TriggerCronJob(ctx context.Context, namespace, name string) (*b
 	return c.clientset.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
 }
 
-func (c *Client) SuspendCronJob(ctx context.Context, namespace, name string, suspend bool) error {
-	namespace = c.ns(namespace)
+func (c *Client) SuspendCronJob(
+	ctx context.Context,
+	namespace, name string,
+	update FieldUpdate[bool],
+) (FieldChange[bool], error) {
+	jobs := c.clientset.BatchV1().CronJobs(c.ns(namespace))
 
-	patch := fmt.Appendf(nil, `{"spec":{"suspend":%t}}`, suspend)
-
-	_, err := c.clientset.BatchV1().
-		CronJobs(namespace).
-		Patch(ctx, name, types.StrategicMergePatchType, patch, metav1.PatchOptions{})
-
-	return err
+	return patchField(ctx, jobs, name, "suspend", update, func(job *batchv1.CronJob) bool {
+		return ptr.Deref(job.Spec.Suspend, false)
+	})
 }
 
 func GetCronJobStatus(cj *batchv1.CronJob) string {

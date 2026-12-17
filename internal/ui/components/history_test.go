@@ -1,8 +1,11 @@
 package components
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/Starlexxx/lazy-k8s/internal/k8s"
 )
 
 func TestHistoryStore_AddAndGet(t *testing.T) {
@@ -16,7 +19,7 @@ func TestHistoryStore_AddAndGet(t *testing.T) {
 		Namespace: "default",
 		Message:   "Scaled nginx from 1 to 3 replicas",
 		Undoable:  true,
-		UndoData:  UndoData{PreviousReplicas: 1},
+		Replicas:  k8s.FieldChange[int32]{UID: "demo", Field: "replicas", Before: 1, After: 3},
 	})
 
 	if id != 0 {
@@ -36,11 +39,9 @@ func TestHistoryStore_AddAndGet(t *testing.T) {
 		t.Errorf("expected Resource = nginx, got %s", rec.Resource)
 	}
 
-	if rec.UndoData.PreviousReplicas != 1 {
-		t.Errorf(
-			"expected PreviousReplicas = 1, got %d",
-			rec.UndoData.PreviousReplicas,
-		)
+	if rec.Replicas.Before != 1 || rec.Replicas.After != 3 || rec.Replicas.UID != "demo" ||
+		rec.Replicas.Field != "replicas" {
+		t.Errorf("unexpected change: %+v", rec.Replicas)
 	}
 }
 
@@ -77,7 +78,7 @@ func TestHistoryStore_RecordsNewestFirst(t *testing.T) {
 	}
 }
 
-func TestHistoryStore_MarkUndone(t *testing.T) {
+func TestHistoryStore_UndoRetry(t *testing.T) {
 	t.Parallel()
 
 	store := NewHistoryStore()
@@ -89,15 +90,36 @@ func TestHistoryStore_MarkUndone(t *testing.T) {
 		Undoable:  true,
 	})
 
-	store.MarkUndone(id)
-
-	rec, ok := store.Get(id)
-	if !ok {
-		t.Fatal("expected Get to return true")
+	rec, ok := store.BeginUndo(id)
+	if !ok || rec.ID != 0 || !rec.UndoPending || rec.Undone {
+		t.Fatalf("expected the first record to be pending: %+v", rec)
 	}
 
-	if !rec.Undone {
-		t.Error("expected record to be marked as undone")
+	if _, ok := store.BeginUndo(id); ok {
+		t.Fatal("duplicate undo accepted while pending")
+	}
+
+	store.FinishUndo(id, context.DeadlineExceeded)
+
+	rec, _ = store.Get(id)
+	if rec.UndoPending || rec.Undone || rec.UndoError != context.DeadlineExceeded.Error() {
+		t.Fatalf("unexpected state after failure: %+v", rec)
+	}
+
+	rec, ok = store.BeginUndo(id)
+	if !ok || !rec.UndoPending || rec.UndoError != "" {
+		t.Fatalf("retry should clear the previous error: %+v", rec)
+	}
+
+	store.FinishUndo(id, nil)
+
+	rec, _ = store.Get(id)
+	if rec.UndoPending || !rec.Undone || rec.UndoError != "" {
+		t.Fatalf("unexpected state after success: %+v", rec)
+	}
+
+	if _, ok := store.BeginUndo(id); ok {
+		t.Fatal("already undone record accepted")
 	}
 }
 

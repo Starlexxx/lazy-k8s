@@ -63,23 +63,9 @@ func (c *Client) DeleteDeployment(ctx context.Context, namespace, name string) e
 func (c *Client) ScaleDeployment(
 	ctx context.Context,
 	namespace, name string,
-	replicas int32,
-) error {
-	namespace = c.ns(namespace)
-
-	scale, err := c.clientset.AppsV1().
-		Deployments(namespace).
-		GetScale(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return err
-	}
-
-	scale.Spec.Replicas = replicas
-	_, err = c.clientset.AppsV1().
-		Deployments(namespace).
-		UpdateScale(ctx, name, scale, metav1.UpdateOptions{})
-
-	return err
+	update FieldUpdate[int32],
+) (FieldChange[int32], error) {
+	return updateScale(ctx, c.clientset.AppsV1().Deployments(c.ns(namespace)), name, update)
 }
 
 func (c *Client) RestartDeployment(ctx context.Context, namespace, name string) error {
