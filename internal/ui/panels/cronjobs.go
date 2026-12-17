@@ -32,10 +32,6 @@ func NewCronJobsPanel(client *k8s.Client, styles *theme.Styles) *CronJobsPanel {
 	}
 }
 
-func (p *CronJobsPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *CronJobsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -81,11 +77,6 @@ func (p *CronJobsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -232,10 +223,8 @@ func getCronJobImages(cj *batchv1.CronJob) []string {
 	return images
 }
 
-func (p *CronJobsPanel) Refresh() tea.Cmd {
+func (p *CronJobsPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			cronjobs []batchv1.CronJob
 			err      error

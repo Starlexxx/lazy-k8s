@@ -33,10 +33,6 @@ func NewStatefulSetsPanel(client *k8s.Client, styles *theme.Styles) *StatefulSet
 	}
 }
 
-func (p *StatefulSetsPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *StatefulSetsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -82,11 +78,6 @@ func (p *StatefulSetsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -197,10 +188,8 @@ func (p *StatefulSetsPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *StatefulSetsPanel) Refresh() tea.Cmd {
+func (p *StatefulSetsPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			statefulsets []appsv1.StatefulSet
 			err          error

@@ -26,6 +26,7 @@ const (
 type LogLineMsg struct {
 	Line  string
 	Error error
+	title string
 }
 
 type LogViewer struct {
@@ -139,18 +140,17 @@ func (l *LogViewer) StartMulti(
 			names = append(names, p.Name)
 		}
 
-		// Update the header count now that we know how many pods matched.
-		l.title = "Logs: " + workloadKind + "/" + workloadName +
+		title := "Logs: " + workloadKind + "/" + workloadName +
 			" (" + podCountLabel(len(names)) + ")"
 
 		logs, err := client.GetPodsLogSnapshot(ctx, namespace, names, k8s.LogOptions{
 			TailLines: config.DefaultLogLines,
 		})
 		if err != nil {
-			return LogLineMsg{Error: err}
+			return LogLineMsg{Error: err, title: title}
 		}
 
-		return LogLineMsg{Line: logs}
+		return LogLineMsg{Line: logs, title: title}
 	}
 }
 
@@ -275,6 +275,10 @@ func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
 		}
 
 	case LogLineMsg:
+		if msg.title != "" {
+			l.title = msg.title
+		}
+
 		if msg.Error != nil {
 			l.lines = append(l.lines, "Error: "+msg.Error.Error())
 		} else if msg.Line != "" {

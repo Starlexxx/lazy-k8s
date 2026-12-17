@@ -20,12 +20,10 @@ import (
 func newDeleteTestModel(objects ...runtime.Object) (*Model, *fake.Clientset) {
 	clientset := fake.NewSimpleClientset(objects...)
 	client := k8s.NewTestClient(clientset)
-	m := createTestModel()
-	m.k8sClient = client
-	m.panels = []panels.Panel{panels.NewPodsPanel(client, m.styles)}
-	m.header = components.NewHeader(m.styles, client.CurrentContext(), client.CurrentNamespace())
-	m.statusBar = components.NewStatusBar(m.styles)
-	m.confirm = components.NewConfirm(m.styles)
+	cfg := getTestConfig()
+	cfg.Panels.Visible = []string{"pods"}
+	m := NewModel(client, cfg)
+	m.Update(wideTestWindow())
 
 	return m, clientset
 }
@@ -37,18 +35,22 @@ func runeKey(r rune) tea.KeyMsg {
 func TestDeleteKeepsConfirmedPodAfterLateRefresh(t *testing.T) {
 	m, clientset := newDeleteTestModel(
 		&corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "api-1", Namespace: "apps", UID: "api-uid"},
-		},
-		&corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: "web-2", Namespace: "default", UID: "web-uid"},
 		},
 	)
-	panel := m.panels[0]
-	late := panel.Refresh()()
-
 	_, allNamespaces := m.Update(runeKey('A'))
-	m.Update(allNamespaces())
+	late := allNamespaces()
 
+	if err := clientset.Tracker().Add(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "api-1", Namespace: "apps", UID: "api-uid"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, current := m.Update(tea.KeyMsg{Type: tea.KeyCtrlR})
+	m.Update(current())
+
+	panel := m.panels[0]
 	if !panel.NavigateTo("api-1", "apps") {
 		t.Fatal("api-1 not found in All namespaces")
 	}
@@ -144,7 +146,7 @@ func TestDeleteStaleSelection(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "api-1", Namespace: "default", UID: "old"},
 			}
 			m, clientset := newDeleteTestModel(pod)
-			m.Update(m.panels[0].Refresh()())
+			m.Update(m.panels[0].Refresh(t.Context())())
 			m.Update(runeKey('D'))
 
 			pods := clientset.CoreV1().Pods(pod.Namespace)
@@ -167,7 +169,7 @@ func TestDeleteStaleSelection(t *testing.T) {
 				clientset.PrependReactor("delete", "pods", conflictOnUIDMismatch(replacement))
 			}
 
-			m.Update(m.panels[0].Refresh()())
+			m.Update(m.panels[0].Refresh(t.Context())())
 			clientset.ClearActions()
 
 			_, cmd := m.Update(runeKey('y'))
@@ -200,7 +202,7 @@ func TestDeleteCancellation(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "api-1", Namespace: "default", UID: "api-uid"},
 		},
 	)
-	m.Update(m.panels[0].Refresh()())
+	m.Update(m.panels[0].Refresh(t.Context())())
 	clientset.ClearActions()
 
 	for _, key := range []tea.KeyMsg{runeKey('n'), {Type: tea.KeyEsc}, {Type: tea.KeyEnter}} {
@@ -233,7 +235,7 @@ func TestDeleteRequiresSupportedResourceWithUID(t *testing.T) {
 		panels.NewEventsPanel(m.k8sClient, m.styles),
 	} {
 		m.panels[0] = panel
-		m.Update(panel.Refresh()())
+		m.Update(panel.Refresh(t.Context())())
 
 		if panel.SelectedItem() == nil {
 			t.Fatalf("missing test resource for %s", panel.Title())

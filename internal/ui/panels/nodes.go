@@ -39,10 +39,6 @@ func NewNodesPanel(client *k8s.Client, styles *theme.Styles) *NodesPanel {
 	}
 }
 
-func (p *NodesPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *NodesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -58,11 +54,6 @@ func (p *NodesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.metrics = msg.Nodes
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -270,10 +261,8 @@ func (p *NodesPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *NodesPanel) Refresh() tea.Cmd {
+func (p *NodesPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		nodes, err := p.client.ListNodes(ctx)
 		if err != nil {
 			return ErrorMsg{Error: err}

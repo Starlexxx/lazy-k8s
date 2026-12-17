@@ -32,10 +32,6 @@ func NewServiceAccountsPanel(client *k8s.Client, styles *theme.Styles) *ServiceA
 	}
 }
 
-func (p *ServiceAccountsPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *ServiceAccountsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -46,11 +42,6 @@ func (p *ServiceAccountsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -150,10 +141,8 @@ func (p *ServiceAccountsPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *ServiceAccountsPanel) Refresh() tea.Cmd {
+func (p *ServiceAccountsPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			serviceAccounts []corev1.ServiceAccount
 			err             error

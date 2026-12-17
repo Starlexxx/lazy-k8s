@@ -32,10 +32,6 @@ func NewHPAPanel(client *k8s.Client, styles *theme.Styles) *HPAPanel {
 	}
 }
 
-func (p *HPAPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *HPAPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -82,11 +78,6 @@ func (p *HPAPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -225,10 +216,8 @@ func (p *HPAPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *HPAPanel) Refresh() tea.Cmd {
+func (p *HPAPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			hpas []autoscalingv2.HorizontalPodAutoscaler
 			err  error

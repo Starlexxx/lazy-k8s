@@ -33,10 +33,6 @@ func NewDaemonSetsPanel(client *k8s.Client, styles *theme.Styles) *DaemonSetsPan
 	}
 }
 
-func (p *DaemonSetsPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *DaemonSetsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -63,11 +59,6 @@ func (p *DaemonSetsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -174,10 +165,8 @@ func (p *DaemonSetsPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *DaemonSetsPanel) Refresh() tea.Cmd {
+func (p *DaemonSetsPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			daemonsets []appsv1.DaemonSet
 			err        error

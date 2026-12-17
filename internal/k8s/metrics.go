@@ -2,11 +2,14 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	metricsv "k8s.io/metrics/pkg/client/clientset/versioned"
 )
+
+var ErrNoMetricsConfig = errors.New("metrics require a Kubernetes REST config")
 
 type PodMetrics struct {
 	Name      string
@@ -26,6 +29,10 @@ type MetricsClient struct {
 }
 
 func (c *Client) NewMetricsClient() (*MetricsClient, error) {
+	if c.restConfig == nil {
+		return nil, ErrNoMetricsConfig
+	}
+
 	metricsClient, err := metricsv.NewForConfig(c.restConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create metrics client: %w", err)

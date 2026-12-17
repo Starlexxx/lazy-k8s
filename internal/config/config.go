@@ -94,7 +94,6 @@ func Load() (*Config, error) {
 			Refresh:     []string{"ctrl+r"},
 		},
 		Defaults: DefaultsConfig{
-			Namespace:       "default",
 			LogLines:        DefaultLogLines,
 			FollowLogs:      true,
 			RefreshInterval: DefaultRefreshInterval,

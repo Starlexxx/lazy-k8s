@@ -11,7 +11,7 @@ import (
 
 type Client struct {
 	clientset   kubernetes.Interface
-	config      clientcmd.ClientConfig
+	kubeconfig  string
 	restConfig  *rest.Config
 	rawConfig   api.Config
 	contextName string
@@ -49,9 +49,9 @@ func NewClient(kubeconfig, contextName string) (*Client, error) {
 		return nil, fmt.Errorf("failed to create clientset: %w", err)
 	}
 
-	namespace, _, _ := config.Namespace()
-	if namespace == "" {
-		namespace = "default"
+	namespace, _, err := config.Namespace()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get namespace: %w", err)
 	}
 
 	currentContext := rawConfig.CurrentContext
@@ -61,7 +61,7 @@ func NewClient(kubeconfig, contextName string) (*Client, error) {
 
 	return &Client{
 		clientset:   clientset,
-		config:      config,
+		kubeconfig:  kubeconfig,
 		restConfig:  restConfig,
 		rawConfig:   rawConfig,
 		contextName: currentContext,
@@ -90,6 +90,11 @@ func (c *Client) CurrentContext() string {
 	return c.contextName
 }
 
+// Kubeconfig is empty when client-go uses its default loading rules.
+func (c *Client) Kubeconfig() string {
+	return c.kubeconfig
+}
+
 func (c *Client) Clientset() kubernetes.Interface {
 	return c.clientset
 }
@@ -104,36 +109,12 @@ func (c *Client) GetContexts() []string {
 }
 
 func (c *Client) SwitchContext(contextName string) error {
-	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-	configOverrides := &clientcmd.ConfigOverrides{
-		CurrentContext: contextName,
-	}
-
-	config := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
-		loadingRules,
-		configOverrides,
-	)
-
-	restConfig, err := config.ClientConfig()
+	next, err := NewClient(c.kubeconfig, contextName)
 	if err != nil {
-		return fmt.Errorf("failed to get rest config: %w", err)
+		return err
 	}
 
-	clientset, err := kubernetes.NewForConfig(restConfig)
-	if err != nil {
-		return fmt.Errorf("failed to create clientset: %w", err)
-	}
-
-	namespace, _, _ := config.Namespace()
-	if namespace == "" {
-		namespace = "default"
-	}
-
-	c.clientset = clientset
-	c.config = config
-	c.restConfig = restConfig
-	c.contextName = contextName
-	c.namespace = namespace
+	*c = *next
 
 	return nil
 }

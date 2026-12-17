@@ -21,10 +21,6 @@ func New(cfg *config.Config) (*App, error) {
 		return nil, fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
 
-	if cfg.Namespace != "" {
-		client.SetNamespace(cfg.Namespace)
-	}
-
 	return &App{
 		config:    cfg,
 		k8sClient: client,

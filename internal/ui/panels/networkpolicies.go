@@ -32,10 +32,6 @@ func NewNetworkPoliciesPanel(client *k8s.Client, styles *theme.Styles) *NetworkP
 	}
 }
 
-func (p *NetworkPoliciesPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *NetworkPoliciesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -46,11 +42,6 @@ func (p *NetworkPoliciesPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -188,10 +179,8 @@ func (p *NetworkPoliciesPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *NetworkPoliciesPanel) Refresh() tea.Cmd {
+func (p *NetworkPoliciesPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			networkPolicies []networkingv1.NetworkPolicy
 			err             error

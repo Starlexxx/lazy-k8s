@@ -32,10 +32,6 @@ func NewConfigMapsPanel(client *k8s.Client, styles *theme.Styles) *ConfigMapsPan
 	}
 }
 
-func (p *ConfigMapsPanel) Init() tea.Cmd {
-	return p.Refresh()
-}
-
 func (p *ConfigMapsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -46,11 +42,6 @@ func (p *ConfigMapsPanel) Update(msg tea.Msg) (Panel, tea.Cmd) {
 		p.applyFilter()
 
 		return p, nil
-
-	case RefreshMsg:
-		if msg.PanelName == p.Title() {
-			return p, p.Refresh()
-		}
 	}
 
 	return p, nil
@@ -142,10 +133,8 @@ func (p *ConfigMapsPanel) DetailView(width, height int) string {
 	return b.String()
 }
 
-func (p *ConfigMapsPanel) Refresh() tea.Cmd {
+func (p *ConfigMapsPanel) Refresh(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		ctx := context.Background()
-
 		var (
 			configmaps []corev1.ConfigMap
 			err        error
