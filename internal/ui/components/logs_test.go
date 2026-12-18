@@ -5,6 +5,12 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/Starlexxx/lazy-k8s/internal/config"
+	"github.com/Starlexxx/lazy-k8s/internal/k8s"
 )
 
 func TestNewLogViewer(t *testing.T) {
@@ -569,25 +575,45 @@ func TestPodCountLabel(t *testing.T) {
 	}
 }
 
-// TestLogViewerViewUsesMultiTitle verifies that when title is set (multi-pod
-// mode) the rendered view uses it rather than the single pod-name fallback.
 func TestLogViewerViewUsesMultiTitle(t *testing.T) {
-	styles := createTestStyles()
-	viewer := NewLogViewer(styles)
+	client := k8s.NewTestClient(fake.NewSimpleClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: "apps", Name: "web-1", Labels: map[string]string{"app": "web"},
+		},
+	}))
 
-	viewer.pod = "should-not-appear"
-	viewer.title = "Logs: Deployment/my-app (3 pods)"
-	viewer.lines = []string{"log line"}
+	viewer := NewLogViewer(createTestStyles())
+	defer viewer.Stop()
 
-	const multiPodTitleWidth = 120
+	name := strings.Repeat("web", 20)
+	defaults := config.DefaultsConfig{FollowLogs: true}
+	open := viewer.StartMulti(client, "apps", "Deployment", name, "app=web", defaults)
+	_, read := viewer.Update(open())
 
-	view := viewer.View(multiPodTitleWidth, testScrollHeight)
-
-	if !strings.Contains(view, "Deployment/my-app") {
-		t.Errorf("expected multi-pod title in view, got:\n%s", view)
+	for read != nil {
+		_, read = viewer.Update(read())
 	}
 
-	if strings.Contains(view, "should-not-appear") {
-		t.Error("single-pod fallback rendered despite title being set")
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
+	for _, want := range []string{"Logs: Deployment/web", "0/1 pod", "[EOF]", "[web-1] fake logs", "Lines: 1"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q after stream ended:\n%s", want, view)
+		}
+	}
+
+	late := viewer.StartMulti(client, "apps", "Deployment", name, "app=web", defaults)()
+	empty := viewer.StartMulti(client, "apps", "Job", "import", "app=missing", defaults)
+
+	for _, result := range []tea.Msg{late, empty()} {
+		if _, cmd := viewer.Update(result); cmd != nil {
+			t.Fatal("stale or empty pod list scheduled a read")
+		}
+	}
+
+	view = viewer.View(testTerminalWidth, testTerminalHeight)
+	if !strings.Contains(view, "Logs: Job/import") ||
+		!strings.Contains(view, "No pods match selector: app=missing") ||
+		strings.Contains(view, "web-1") || strings.Contains(view, "0/1 pod") {
+		t.Fatalf("unexpected logs after switching workloads:\n%s", view)
 	}
 }
