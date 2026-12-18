@@ -3,6 +3,7 @@ package k8s
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -22,6 +23,8 @@ type LogOptions struct {
 }
 
 type LogLine struct {
+	// Content includes the trailing LF when present. A final unterminated line
+	// precedes any read error, which is delivered as a separate message.
 	Content string
 	Error   error
 }
@@ -79,22 +82,22 @@ func pumpLogLines(ctx context.Context, stream io.ReadCloser, logChan chan<- LogL
 	}
 
 	for {
-		select {
-		case <-ctx.Done():
+		line, err := reader.ReadString('\n')
+
+		if ctx.Err() != nil {
 			return
-		default:
-			line, err := reader.ReadString('\n')
-			if err != nil {
-				if err != io.EOF {
-					send(LogLine{Error: err})
-				}
+		}
 
-				return
+		if line != "" && !send(LogLine{Content: line}) {
+			return
+		}
+
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				send(LogLine{Error: err})
 			}
 
-			if !send(LogLine{Content: line}) {
-				return
-			}
+			return
 		}
 	}
 }

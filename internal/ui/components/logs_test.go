@@ -214,8 +214,8 @@ func TestLogViewerSearchEnter(t *testing.T) {
 	viewer := NewLogViewer(styles)
 
 	viewer.lines = []string{"error occurred", "info message", "error again"}
-	viewer.searchActive = true
-	viewer.searchQuery = "error"
+	viewer.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	viewer.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("error")})
 
 	msg := tea.KeyMsg{Type: tea.KeyEnter}
 	viewer, _ = viewer.Update(msg)
@@ -399,56 +399,105 @@ func TestLogViewerPageUp(t *testing.T) {
 	}
 }
 
-func TestLogViewerUpdateLogLineMsg(t *testing.T) {
-	styles := createTestStyles()
-	viewer := NewLogViewer(styles)
+func TestLogViewerFinalBatch(t *testing.T) {
+	viewer := NewLogViewer(createTestStyles())
 
-	viewer.follow = true
-	viewer.height = testScrollHeight
-
-	msg := LogLineMsg{Line: "new log line\nanother line"}
-	viewer, cmd := viewer.Update(msg)
-
-	if len(viewer.lines) != 2 {
-		t.Errorf("lines = %d, want 2", len(viewer.lines))
+	_, cmd := viewer.Update(LogBatchMsg{Lines: []string{"new log line", "another line"}})
+	if cmd != nil {
+		t.Fatal("a completed stream should not schedule another read")
 	}
 
-	if cmd == nil {
-		t.Error("Should return a tick command")
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
+	if !strings.Contains(view, "Lines: 2") || !strings.Contains(view, "[EOF]") {
+		t.Fatalf("missing final log lines or EOF:\n%s", view)
 	}
 }
 
-func TestLogViewerUpdateLogLineMsgError(t *testing.T) {
-	styles := createTestStyles()
-	viewer := NewLogViewer(styles)
+func TestLogViewerReadError(t *testing.T) {
+	viewer := NewLogViewer(createTestStyles())
 
-	msg := LogLineMsg{Error: &testError{}}
-	viewer, _ = viewer.Update(msg)
-
-	if len(viewer.lines) != 1 {
-		t.Errorf("lines = %d, want 1", len(viewer.lines))
+	_, cmd := viewer.Update(LogBatchMsg{Error: &testError{}})
+	if cmd != nil {
+		t.Fatal("a failed stream should not schedule another read")
 	}
 
-	if !strings.Contains(viewer.lines[0], "Error:") {
-		t.Error("Should contain error message")
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
+	if !strings.Contains(view, "Error: test error") || !strings.Contains(view, "Lines: 0") {
+		t.Fatalf("error should be visible outside the log buffer:\n%s", view)
 	}
 }
 
-func TestLogViewerMaxLines(t *testing.T) {
-	styles := createTestStyles()
-	viewer := NewLogViewer(styles)
+func streamingBatch(lines ...string) LogBatchMsg {
+	return LogBatchMsg{Lines: lines, next: func() tea.Msg { return nil }}
+}
 
-	viewer.maxLines = 5
-	viewer.follow = true
-	viewer.height = testScrollHeight
+func TestLogViewerSearchAcrossBatches(t *testing.T) {
+	viewer := NewLogViewer(createTestStyles())
+	lines := make([]string, logBufferLimit)
+	lines[0], lines[testTerminalHeight] = "warn old", "warn kept"
+	viewer.Update(streamingBatch(lines...))
+	viewer.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	viewer.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("warn")})
+	viewer.Update(tea.KeyMsg{Type: tea.KeyEnter})
 
-	for range viewer.maxLines + 1 {
-		msg := LogLineMsg{Line: "line"}
-		viewer, _ = viewer.Update(msg)
+	checkMatch := func(label, line string) {
+		t.Helper()
+
+		view := viewer.View(testTerminalWidth, testTerminalHeight)
+		_, marked, _ := strings.Cut(view, "►")
+		selected, _, _ := strings.Cut(marked, "\n")
+
+		if !strings.Contains(view, label) || !strings.Contains(selected, line) {
+			t.Fatalf("expected %s on %q:\n%s", label, line, view)
+		}
 	}
 
-	if len(viewer.lines) > viewer.maxLines {
-		t.Errorf("lines = %d, should not exceed %d", len(viewer.lines), viewer.maxLines)
+	checkMatch("1/2 matches", "warn old")
+	viewer.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	checkMatch("2/2 matches", "warn kept")
+
+	viewer.Update(streamingBatch("info", "WARN new"))
+	checkMatch("1/2 matches", "warn kept")
+	viewer.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'N'}})
+	checkMatch("2/2 matches", "WARN new")
+	viewer.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	checkMatch("1/2 matches", "warn kept")
+
+	viewer.Update(streamingBatch(make([]string, testTerminalHeight)...))
+	viewer.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	checkMatch("1/1 matches", "WARN new")
+}
+
+func TestLogViewerPauseAndResumeAtBufferLimit(t *testing.T) {
+	viewer := NewLogViewer(createTestStyles())
+	lines := make([]string, logBufferLimit)
+	lines[len(lines)-1] = "previous tail"
+	viewer.Update(streamingBatch(lines...))
+	viewer.View(testTerminalWidth, testTerminalHeight)
+
+	toggle := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}}
+	viewer.Update(toggle)
+	viewer.Update(streamingBatch("new tail"))
+
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
+	if !strings.Contains(view, "[PAUSED]") || !strings.Contains(view, "previous tail") ||
+		strings.Contains(view, "new tail") {
+		t.Fatalf("paused viewport moved after eviction:\n%s", view)
+	}
+
+	viewer.Update(toggle)
+
+	view = viewer.View(testTerminalWidth, testTerminalHeight)
+	if !strings.Contains(view, "[FOLLOW]") || !strings.Contains(view, "new tail") ||
+		!strings.Contains(view, "Lines: 10000") {
+		t.Fatalf("expected newest line in bounded buffer:\n%s", view)
+	}
+
+	viewer.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+
+	view = viewer.View(testTerminalWidth, testCompactHeight)
+	if !strings.Contains(view, "enter search") || !strings.Contains(view, "new tail") {
+		t.Fatalf("search hid the newest line after resize:\n%s", view)
 	}
 }
 

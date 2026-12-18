@@ -127,6 +127,8 @@ lazy-k8s -n kube-system
 | `x` | Exec into container |
 | `p` | Port forward        |
 
+Single-pod logs start with the last `defaults.logLines` lines. `defaults.followLogs` controls initial auto-scroll. Press `f` to pause or resume scrolling without interrupting the stream. The viewer keeps the latest 10,000 lines. Press `Esc` to close the stream.
+
 ### Deployment Actions
 
 | Key | Action            |
