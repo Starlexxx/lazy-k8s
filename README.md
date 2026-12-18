@@ -29,6 +29,7 @@
 - **Resource management** for Namespaces, Pods, Deployments, Services, ConfigMaps, Secrets, Nodes, and Events
 - **Pod operations** — logs (with follow mode), exec, port-forward, delete
 - **Deployment operations** — scale, restart (rollout), rollback
+- **Operations history** — press `H`, then `u` to undo scaling, HPA limit edits, or CronJob suspension changes. Undo checks the original context, resource UID, and last written value. HPA and CronJob edits require both `get` and `patch` permissions.
 - **Context and namespace switching** on the fly
 - **Search/filter** within panels
 - **YAML viewer** with syntax highlighting

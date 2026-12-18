@@ -1,6 +1,7 @@
 package components
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,64 +63,79 @@ func TestHistoryViewer_Navigation(t *testing.T) {
 	}
 }
 
-func TestHistoryViewer_UndoRequest(t *testing.T) {
-	t.Parallel()
-
-	styles := createTestStyles()
-	store := NewHistoryStore()
-
-	store.Add(OperationRecord{
-		Type:      OpScaleDeployment,
-		Resource:  "nginx",
-		Namespace: "default",
-		Undoable:  true,
-		UndoData:  UndoData{PreviousReplicas: 2},
-	})
-
-	viewer := NewHistoryViewer(styles, store)
-
-	// Press 'u' on undoable record
-	_, cmd := viewer.Update(
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}},
-	)
-
-	if cmd == nil {
-		t.Fatal("expected undo command to be returned")
-	}
-
-	msg := cmd()
-	undoMsg, ok := msg.(UndoRequestMsg)
-
-	if !ok {
-		t.Fatalf("expected UndoRequestMsg, got %T", msg)
-	}
-
-	if undoMsg.RecordID != 0 {
-		t.Errorf("expected record ID 0, got %d", undoMsg.RecordID)
-	}
-}
-
-func TestHistoryViewer_UndoNotAvailableForUndone(t *testing.T) {
+func TestHistoryViewer_UndoKeepsDisplayedRecordAfterAppend(t *testing.T) {
 	t.Parallel()
 
 	styles := createTestStyles()
 	store := NewHistoryStore()
 
 	id := store.Add(OperationRecord{
-		Type:     OpScaleDeployment,
-		Resource: "nginx",
-		Undoable: true,
+		Type:      OpScaleDeployment,
+		Resource:  "nginx",
+		Namespace: "default",
+		Undoable:  true,
 	})
 
-	store.MarkUndone(id)
-
 	viewer := NewHistoryViewer(styles, store)
-	_, cmd := viewer.Update(
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}},
-	)
+	viewer.View(testTerminalWidth, testTerminalHeight)
+	store.Add(OperationRecord{Type: OpScaleDeployment, Resource: "redis", Undoable: true})
 
-	if cmd != nil {
-		t.Error("expected nil cmd for already-undone record")
+	_, request := viewer.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}})
+	if request == nil || request.RecordID != id {
+		t.Fatalf("expected request for displayed record ID %d, got %+v", id, request)
+	}
+}
+
+func TestHistoryViewer_UndoRetry(t *testing.T) {
+	t.Parallel()
+
+	styles := createTestStyles()
+	store := NewHistoryStore()
+
+	id := store.Add(OperationRecord{
+		Type:      OpScaleDeployment,
+		Context:   "staging",
+		Namespace: "apps",
+		Resource:  "nginx",
+		Undoable:  true,
+	})
+	viewer := NewHistoryViewer(styles, store)
+	undo := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}}
+
+	store.BeginUndo(id)
+
+	view := viewer.View(testTerminalWidth, testTerminalHeight)
+	if !strings.Contains(view, "[undoing]") {
+		t.Fatalf("missing pending status:\n%s", view)
+	}
+
+	if _, request := viewer.Update(undo); request != nil {
+		t.Fatal("duplicate undo while pending")
+	}
+
+	store.FinishUndo(id, context.DeadlineExceeded)
+
+	view = viewer.View(testTerminalWidth, testTerminalHeight)
+	if !strings.Contains(view, "staging") ||
+		!strings.Contains(view, context.DeadlineExceeded.Error()) {
+		t.Fatalf("missing context or failure reason:\n%s", view)
+	}
+
+	if _, retry := viewer.Update(undo); retry == nil || retry.RecordID != id {
+		t.Fatal("expected undo retry for the failed record")
+	}
+
+	store.BeginUndo(id)
+	store.FinishUndo(id, nil)
+
+	view = viewer.View(testTerminalWidth, testTerminalHeight)
+	if !strings.Contains(view, "[undone]") ||
+		strings.Contains(view, context.DeadlineExceeded.Error()) {
+		t.Fatalf("incorrect status after successful retry:\n%s", view)
+	}
+
+	if _, request := viewer.Update(undo); request != nil {
+		t.Error("expected nil request for already-undone record")
 	}
 }
 
@@ -172,30 +188,6 @@ func TestHistoryViewer_ViewWithRecords(t *testing.T) {
 
 	if !strings.Contains(output, "[undo]") {
 		t.Error("expected [undo] tag for undoable record")
-	}
-}
-
-func TestHistoryViewer_ViewUndoneRecord(t *testing.T) {
-	t.Parallel()
-
-	styles := createTestStyles()
-	store := NewHistoryStore()
-
-	id := store.Add(OperationRecord{
-		Type:      OpScaleDeployment,
-		Resource:  "nginx",
-		Namespace: "default",
-		Timestamp: time.Date(2026, 1, 1, 12, 30, 0, 0, time.UTC),
-		Undoable:  true,
-	})
-
-	store.MarkUndone(id)
-
-	viewer := NewHistoryViewer(styles, store)
-	output := viewer.View(testWideWidth, testTerminalHeight)
-
-	if !strings.Contains(output, "[undone]") {
-		t.Error("expected [undone] tag for undone record")
 	}
 }
 
@@ -313,12 +305,12 @@ func TestHistoryViewer_NonUndoableNoCmd(t *testing.T) {
 	})
 
 	viewer := NewHistoryViewer(styles, store)
-	_, cmd := viewer.Update(
+	_, request := viewer.Update(
 		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}},
 	)
 
-	if cmd != nil {
-		t.Error("expected nil cmd for non-undoable record")
+	if request != nil {
+		t.Error("expected nil request for non-undoable record")
 	}
 }
 
@@ -330,10 +322,10 @@ func TestHistoryViewer_NonKeyMsgIgnored(t *testing.T) {
 	viewer := NewHistoryViewer(styles, store)
 
 	// Non-key message should be ignored
-	_, cmd := viewer.Update("not a key msg")
+	_, request := viewer.Update("not a key msg")
 
-	if cmd != nil {
-		t.Error("expected nil cmd for non-key message")
+	if request != nil {
+		t.Error("expected nil request for non-key message")
 	}
 }
 

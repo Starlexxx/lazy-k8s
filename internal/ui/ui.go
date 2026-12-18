@@ -33,6 +33,8 @@ var (
 	ErrMinReplicasTooLow   = errors.New("min replicas must be at least 1")
 	ErrMaxReplicasTooLow   = errors.New("max replicas must be at least 1")
 	ErrApplyFailed         = errors.New("kubectl apply failed")
+	errUndoContext         = errors.New("switch back to context")
+	errUnsupportedEdit     = errors.New("unsupported replica operation")
 )
 
 type ViewMode int
@@ -376,11 +378,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 
-			var cmd tea.Cmd
+			var request *components.UndoRequestMsg
 
-			m.historyView, cmd = m.historyView.Update(msg)
+			m.historyView, request = m.historyView.Update(msg)
+			if request != nil {
+				return m.Update(*request)
+			}
 
-			return m, m.sessionCmd(cmd)
+			return m, nil
 
 		case ViewNormal:
 			// Fall through to normal key handling below
@@ -583,16 +588,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			msg.DeploymentName,
 			msg.CurrentReplicas,
 		)
-		currentReplicas := msg.CurrentReplicas
 
 		m.showInput(
 			"Scale Deployment",
 			description,
 			strconv.Itoa(int(msg.CurrentReplicas)),
 			func(value string) tea.Cmd {
-				return m.scaleDeployment(
-					msg.Namespace, msg.DeploymentName,
-					value, currentReplicas,
+				return m.editReplicas(
+					components.OpScaleDeployment, msg.Namespace, msg.DeploymentName, value,
 				)
 			},
 		)
@@ -672,16 +675,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			msg.StatefulSetName,
 			msg.CurrentReplicas,
 		)
-		currentReplicas := msg.CurrentReplicas
 
 		m.showInput(
 			"Scale StatefulSet",
 			description,
 			strconv.Itoa(int(msg.CurrentReplicas)),
 			func(value string) tea.Cmd {
-				return m.scaleStatefulSet(
-					msg.Namespace, msg.StatefulSetName,
-					value, currentReplicas,
+				return m.editReplicas(
+					components.OpScaleStatefulSet, msg.Namespace, msg.StatefulSetName, value,
 				)
 			},
 		)
@@ -695,15 +696,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			msg.HPAName,
 			msg.MinReplicas,
 		)
-		currentMin := msg.MinReplicas
 
 		m.showInput(
 			"Edit HPA Min Replicas",
 			description,
 			strconv.Itoa(int(msg.MinReplicas)),
 			func(value string) tea.Cmd {
-				return m.updateHPAMinReplicas(
-					msg.Namespace, msg.HPAName, value, currentMin,
+				return m.editReplicas(
+					components.OpEditHPAMin, msg.Namespace, msg.HPAName, value,
 				)
 			},
 		)
@@ -717,15 +717,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			msg.HPAName,
 			msg.MaxReplicas,
 		)
-		currentMax := msg.MaxReplicas
 
 		m.showInput(
 			"Edit HPA Max Replicas",
 			description,
 			strconv.Itoa(int(msg.MaxReplicas)),
 			func(value string) tea.Cmd {
-				return m.updateHPAMaxReplicas(
-					msg.Namespace, msg.HPAName, value, currentMax,
+				return m.editReplicas(
+					components.OpEditHPAMax, msg.Namespace, msg.HPAName, value,
 				)
 			},
 		)
@@ -751,7 +750,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.sessionCmd(m.triggerCronJob(msg.Namespace, msg.CronJobName))
 
 	case components.UndoRequestMsg:
-		return m, m.sessionCmd(m.handleUndo(msg.RecordID))
+		return m, m.handleUndo(msg.RecordID)
+
+	case undoResultMsg:
+		return m, m.finishUndo(msg)
 	}
 
 	// Update ALL panels so they can process their respective loaded messages
@@ -1441,46 +1443,50 @@ func (m *Model) clientCmd(run func(context.Context, *k8s.Client) tea.Msg) tea.Cm
 	return func() tea.Msg { return run(context.Background(), client) }
 }
 
-func (m *Model) scaleDeployment(
-	namespace, name, replicaStr string,
-	currentReplicas int32,
+var replicaEdits = map[components.OperationType]struct {
+	minimum int64
+	minErr  error
+	write   func(*k8s.Client, context.Context, string, string, k8s.FieldUpdate[int32]) (k8s.FieldChange[int32], error)
+}{
+	components.OpScaleDeployment:  {0, ErrInvalidReplicaCount, (*k8s.Client).ScaleDeployment},
+	components.OpScaleStatefulSet: {0, ErrInvalidReplicaCount, (*k8s.Client).ScaleStatefulSet},
+	components.OpEditHPAMin:       {1, ErrMinReplicasTooLow, (*k8s.Client).UpdateHPAMinReplicas},
+	components.OpEditHPAMax:       {1, ErrMaxReplicasTooLow, (*k8s.Client).UpdateHPAMaxReplicas},
+}
+
+func (m *Model) editReplicas(
+	op components.OperationType,
+	namespace, name, value string,
 ) tea.Cmd {
 	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
-		replicas, errMsg := parseReplicaCount(
-			replicaStr, 0, ErrInvalidReplicaCount,
-		)
+		edit, ok := replicaEdits[op]
+		if !ok {
+			return panels.ErrorMsg{Error: errUnsupportedEdit}
+		}
+
+		replicas, errMsg := parseReplicaCount(value, edit.minimum, edit.minErr)
 		if errMsg != nil {
 			return errMsg
 		}
 
-		err := client.ScaleDeployment(
-			ctx, namespace, name, replicas,
-		)
+		change, err := edit.write(client, ctx, namespace, name, k8s.Set(replicas))
 		if err != nil {
-			return panels.ErrorMsg{
-				Error: fmt.Errorf("failed to scale deployment: %w", err),
-			}
+			return panels.ErrorMsg{Error: fmt.Errorf("failed to update %s: %w", name, err)}
 		}
 
+		message := fmt.Sprintf("Updated %s %s from %d to %d",
+			name, change.Field, change.Before, change.After)
 		m.historyStore.Add(components.OperationRecord{
-			Type:      components.OpScaleDeployment,
-			Resource:  name,
+			Type:      op,
+			Context:   client.CurrentContext(),
 			Namespace: namespace,
-			Message: fmt.Sprintf(
-				"Scaled %s from %d to %d replicas",
-				name, currentReplicas, replicas,
-			),
-			Undoable: true,
-			UndoData: components.UndoData{
-				PreviousReplicas: currentReplicas,
-			},
+			Resource:  name,
+			Message:   message,
+			Replicas:  change,
+			Undoable:  change.Before != change.After,
 		})
 
-		return panels.StatusWithRefreshMsg{
-			Message: fmt.Sprintf(
-				"Scaled %s to %d replicas", name, replicas,
-			),
-		}
+		return panels.StatusWithRefreshMsg{Message: message}
 	})
 }
 
@@ -1561,141 +1567,6 @@ func (m *Model) loadRevisionDiff(namespace, name string) tea.Cmd {
 			newYAML: currentYAML,
 		}
 	}
-}
-
-func (m *Model) scaleStatefulSet(
-	namespace, name, replicaStr string,
-	currentReplicas int32,
-) tea.Cmd {
-	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
-		replicas, errMsg := parseReplicaCount(
-			replicaStr, 0, ErrInvalidReplicaCount,
-		)
-		if errMsg != nil {
-			return errMsg
-		}
-
-		err := client.ScaleStatefulSet(
-			ctx, namespace, name, replicas,
-		)
-		if err != nil {
-			return panels.ErrorMsg{
-				Error: fmt.Errorf(
-					"failed to scale statefulset: %w", err,
-				),
-			}
-		}
-
-		m.historyStore.Add(components.OperationRecord{
-			Type:      components.OpScaleStatefulSet,
-			Resource:  name,
-			Namespace: namespace,
-			Message: fmt.Sprintf(
-				"Scaled %s from %d to %d replicas",
-				name, currentReplicas, replicas,
-			),
-			Undoable: true,
-			UndoData: components.UndoData{
-				PreviousReplicas: currentReplicas,
-			},
-		})
-
-		return panels.StatusWithRefreshMsg{
-			Message: fmt.Sprintf(
-				"Scaled %s to %d replicas", name, replicas,
-			),
-		}
-	})
-}
-
-func (m *Model) updateHPAMinReplicas(
-	namespace, name, replicaStr string,
-	currentMin int32,
-) tea.Cmd {
-	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
-		replicas, errMsg := parseReplicaCount(
-			replicaStr, 1, ErrMinReplicasTooLow,
-		)
-		if errMsg != nil {
-			return errMsg
-		}
-
-		err := client.UpdateHPAMinReplicas(
-			ctx, namespace, name, replicas,
-		)
-		if err != nil {
-			return panels.ErrorMsg{
-				Error: fmt.Errorf(
-					"failed to update HPA min replicas: %w", err,
-				),
-			}
-		}
-
-		m.historyStore.Add(components.OperationRecord{
-			Type:      components.OpEditHPAMin,
-			Resource:  name,
-			Namespace: namespace,
-			Message: fmt.Sprintf(
-				"Updated %s min replicas from %d to %d",
-				name, currentMin, replicas,
-			),
-			Undoable: true,
-			UndoData: components.UndoData{
-				PreviousMinReplicas: currentMin,
-			},
-		})
-
-		return panels.StatusWithRefreshMsg{
-			Message: fmt.Sprintf(
-				"Updated %s min replicas to %d", name, replicas,
-			),
-		}
-	})
-}
-
-func (m *Model) updateHPAMaxReplicas(
-	namespace, name, replicaStr string,
-	currentMax int32,
-) tea.Cmd {
-	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
-		replicas, errMsg := parseReplicaCount(
-			replicaStr, 1, ErrMaxReplicasTooLow,
-		)
-		if errMsg != nil {
-			return errMsg
-		}
-
-		err := client.UpdateHPAMaxReplicas(
-			ctx, namespace, name, replicas,
-		)
-		if err != nil {
-			return panels.ErrorMsg{
-				Error: fmt.Errorf(
-					"failed to update HPA max replicas: %w", err,
-				),
-			}
-		}
-
-		m.historyStore.Add(components.OperationRecord{
-			Type:      components.OpEditHPAMax,
-			Resource:  name,
-			Namespace: namespace,
-			Message: fmt.Sprintf(
-				"Updated %s max replicas from %d to %d",
-				name, currentMax, replicas,
-			),
-			Undoable: true,
-			UndoData: components.UndoData{
-				PreviousMaxReplicas: currentMax,
-			},
-		})
-
-		return panels.StatusWithRefreshMsg{
-			Message: fmt.Sprintf(
-				"Updated %s max replicas to %d", name, replicas,
-			),
-		}
-	})
 }
 
 func (m *Model) startPortForward(namespace, podName, portSpec string) tea.Cmd {
@@ -2068,11 +1939,7 @@ func (m *Model) toggleSuspendCronJob(
 	currentSuspend bool,
 ) tea.Cmd {
 	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
-		newSuspend := !currentSuspend
-
-		err := client.SuspendCronJob(
-			ctx, namespace, name, newSuspend,
-		)
+		change, err := client.SuspendCronJob(ctx, namespace, name, k8s.Set(!currentSuspend))
 		if err != nil {
 			return panels.ErrorMsg{
 				Error: fmt.Errorf(
@@ -2084,20 +1951,19 @@ func (m *Model) toggleSuspendCronJob(
 		opType := components.OpSuspendCronJob
 		action := "Suspended"
 
-		if !newSuspend {
+		if !change.After {
 			opType = components.OpResumeCronJob
 			action = "Resumed"
 		}
 
 		m.historyStore.Add(components.OperationRecord{
 			Type:      opType,
+			Context:   client.CurrentContext(),
 			Resource:  name,
 			Namespace: namespace,
 			Message:   fmt.Sprintf("%s cronjob %s", action, name),
-			Undoable:  true,
-			UndoData: components.UndoData{
-				PreviousSuspend: currentSuspend,
-			},
+			Undoable:  change.Before != change.After,
+			Suspend:   change,
 		})
 
 		return panels.StatusWithRefreshMsg{
@@ -2132,151 +1998,73 @@ func (m *Model) triggerCronJob(namespace, name string) tea.Cmd {
 	})
 }
 
-// handleUndo reverses a previously recorded operation when possible.
+type undoResultMsg struct {
+	session context.Context
+	record  components.OperationRecord
+	err     error
+}
+
 func (m *Model) handleUndo(recordID int) tea.Cmd {
-	rec, ok := m.historyStore.Get(recordID)
-	if !ok || !rec.Undoable || rec.Undone {
+	rec, ok := m.historyStore.BeginUndo(recordID)
+	if !ok {
 		return nil
 	}
 
-	m.historyStore.MarkUndone(recordID)
+	ctx, client := m.sessionCtx, m.k8sClient
 
-	switch rec.Type {
-	case components.OpScaleDeployment:
-		return m.undoScaleDeployment(
-			rec.Namespace, rec.Resource,
-			rec.UndoData.PreviousReplicas,
-		)
-	case components.OpScaleStatefulSet:
-		return m.undoScaleStatefulSet(
-			rec.Namespace, rec.Resource,
-			rec.UndoData.PreviousReplicas,
-		)
-	case components.OpSuspendCronJob, components.OpResumeCronJob:
-		return m.toggleSuspendCronJob(
-			rec.Namespace, rec.Resource,
-			!rec.UndoData.PreviousSuspend,
-		)
-	case components.OpEditHPAMin:
-		return m.undoHPAMinReplicas(
-			rec.Namespace, rec.Resource,
-			rec.UndoData.PreviousMinReplicas,
-		)
-	case components.OpEditHPAMax:
-		return m.undoHPAMaxReplicas(
-			rec.Namespace, rec.Resource,
-			rec.UndoData.PreviousMaxReplicas,
-		)
-	case components.OpRestartDeployment,
-		components.OpRestartStatefulSet,
-		components.OpRestartDaemonSet,
-		components.OpRollbackDeployment,
-		components.OpDeleteResource,
-		components.OpPortForward,
-		components.OpExec,
-		components.OpEditResource,
-		components.OpTriggerCronJob:
-		// These operations are not reversible
+	return func() tea.Msg {
+		return undoResultMsg{session: ctx, record: rec, err: undo(ctx, client, rec)}
+	}
+}
+
+func undo(ctx context.Context, client *k8s.Client, rec components.OperationRecord) error {
+	if client.CurrentContext() != rec.Context {
+		return fmt.Errorf("%w %q", errUndoContext, rec.Context)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if rec.Type == components.OpSuspendCronJob || rec.Type == components.OpResumeCronJob {
+		_, err := client.SuspendCronJob(ctx, rec.Namespace, rec.Resource, rec.Suspend.Reverse())
+
+		return err
+	}
+
+	edit, ok := replicaEdits[rec.Type]
+	if !ok {
+		return errUnsupportedEdit
+	}
+
+	_, err := edit.write(client, ctx, rec.Namespace, rec.Resource, rec.Replicas.Reverse())
+
+	return err
+}
+
+func (m *Model) finishUndo(msg undoResultMsg) tea.Cmd {
+	if apierrors.IsConflict(msg.err) {
+		msg.err = fmt.Errorf("write conflict; retry to recheck the resource: %w", msg.err)
+	}
+
+	// History spans sessions, but a delayed result must not refresh another cluster.
+	m.historyStore.FinishUndo(msg.record.ID, msg.err)
+
+	if msg.session != m.sessionCtx {
 		return nil
 	}
 
-	return nil
-}
+	if msg.err != nil {
+		m.lastError = "Undo failed: " + msg.err.Error()
+		m.statusBar.SetError(m.lastError)
 
-func (m *Model) undoScaleDeployment(
-	namespace, name string,
-	replicas int32,
-) tea.Cmd {
-	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
-		err := client.ScaleDeployment(
-			ctx, namespace, name, replicas,
-		)
-		if err != nil {
-			return panels.ErrorMsg{
-				Error: fmt.Errorf("undo scale failed: %w", err),
-			}
-		}
+		return nil
+	}
 
-		return panels.StatusWithRefreshMsg{
-			Message: fmt.Sprintf(
-				"Undone: restored %s to %d replicas",
-				name, replicas,
-			),
-		}
-	})
-}
+	m.lastStatus = fmt.Sprintf("Undone: restored %s/%s", msg.record.Namespace, msg.record.Resource)
+	m.statusBar.SetMessage(m.lastStatus)
 
-func (m *Model) undoScaleStatefulSet(
-	namespace, name string,
-	replicas int32,
-) tea.Cmd {
-	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
-		err := client.ScaleStatefulSet(
-			ctx, namespace, name, replicas,
-		)
-		if err != nil {
-			return panels.ErrorMsg{
-				Error: fmt.Errorf("undo scale failed: %w", err),
-			}
-		}
-
-		return panels.StatusWithRefreshMsg{
-			Message: fmt.Sprintf(
-				"Undone: restored %s to %d replicas",
-				name, replicas,
-			),
-		}
-	})
-}
-
-func (m *Model) undoHPAMinReplicas(
-	namespace, name string,
-	replicas int32,
-) tea.Cmd {
-	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
-		err := client.UpdateHPAMinReplicas(
-			ctx, namespace, name, replicas,
-		)
-		if err != nil {
-			return panels.ErrorMsg{
-				Error: fmt.Errorf(
-					"undo HPA min replicas failed: %w", err,
-				),
-			}
-		}
-
-		return panels.StatusWithRefreshMsg{
-			Message: fmt.Sprintf(
-				"Undone: restored %s min replicas to %d",
-				name, replicas,
-			),
-		}
-	})
-}
-
-func (m *Model) undoHPAMaxReplicas(
-	namespace, name string,
-	replicas int32,
-) tea.Cmd {
-	return m.clientCmd(func(ctx context.Context, client *k8s.Client) tea.Msg {
-		err := client.UpdateHPAMaxReplicas(
-			ctx, namespace, name, replicas,
-		)
-		if err != nil {
-			return panels.ErrorMsg{
-				Error: fmt.Errorf(
-					"undo HPA max replicas failed: %w", err,
-				),
-			}
-		}
-
-		return panels.StatusWithRefreshMsg{
-			Message: fmt.Sprintf(
-				"Undone: restored %s max replicas to %d",
-				name, replicas,
-			),
-		}
-	})
+	return m.refreshAllPanels()
 }
 
 func (m *Model) metricsTickCmd() tea.Cmd {

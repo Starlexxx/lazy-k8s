@@ -14,8 +14,7 @@ import (
 
 const historyOperationWidth = 22
 
-// UndoRequestMsg is returned by the history viewer when the user
-// presses 'u' on an undoable operation entry.
+// Undo requests are synchronous so the model can reserve the record before the next key.
 type UndoRequestMsg struct {
 	RecordID int
 }
@@ -23,12 +22,13 @@ type UndoRequestMsg struct {
 // HistoryViewer renders a scrollable full-screen list of past operations
 // with undo support for reversible entries.
 type HistoryViewer struct {
-	styles *theme.Styles
-	store  *HistoryStore
-	cursor int
-	offset int
-	width  int
-	height int
+	styles      *theme.Styles
+	store       *HistoryStore
+	recordCount int
+	cursor      int
+	offset      int
+	width       int
+	height      int
 }
 
 func NewHistoryViewer(
@@ -43,17 +43,32 @@ func NewHistoryViewer(
 
 // Reset returns cursor and scroll to the top.
 func (h *HistoryViewer) Reset() {
+	h.recordCount = h.store.Len()
 	h.cursor = 0
 	h.offset = 0
 }
 
-func (h *HistoryViewer) Update(msg tea.Msg) (*HistoryViewer, tea.Cmd) {
+// History is append-only and displayed newest first. A background operation
+// finishing between rendering and pressing 'u' must not change the selected ID.
+func (h *HistoryViewer) records() []OperationRecord {
+	records := h.store.Records()
+	if h.recordCount > 0 && len(records) > h.recordCount {
+		h.cursor += len(records) - h.recordCount
+		h.ensureVisible()
+	}
+
+	h.recordCount = len(records)
+
+	return records
+}
+
+func (h *HistoryViewer) Update(msg tea.Msg) (*HistoryViewer, *UndoRequestMsg) {
 	keyMsg, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return h, nil
 	}
 
-	records := h.store.Records()
+	records := h.records()
 
 	switch keyMsg.String() {
 	case "up", "k":
@@ -89,10 +104,8 @@ func (h *HistoryViewer) Update(msg tea.Msg) (*HistoryViewer, tea.Cmd) {
 	case "u":
 		if h.cursor < len(records) {
 			rec := records[h.cursor]
-			if rec.Undoable && !rec.Undone {
-				return h, func() tea.Msg {
-					return UndoRequestMsg{RecordID: rec.ID}
-				}
+			if rec.Undoable && !rec.Undone && !rec.UndoPending {
+				return h, &UndoRequestMsg{RecordID: rec.ID}
 			}
 		}
 	}
@@ -121,7 +134,7 @@ func (h *HistoryViewer) View(width, height int) string {
 	h.height = height
 	layout := layoutViewer(h.styles.Modal, width, height)
 
-	records := h.store.Records()
+	records := h.records()
 
 	var b strings.Builder
 
@@ -138,7 +151,16 @@ func (h *HistoryViewer) View(width, height int) string {
 
 	b.WriteString(titleBar)
 	b.WriteString("\n")
-	b.WriteString(layout.separator)
+
+	if h.cursor < len(records) && records[h.cursor].UndoError != "" {
+		reason := strings.Join(strings.Fields(records[h.cursor].UndoError), " ")
+		b.WriteString(
+			h.styles.StatusError.Render(utils.Truncate("Undo failed: "+reason, layout.lineWidth)),
+		)
+	} else {
+		b.WriteString(layout.separator)
+	}
+
 	b.WriteString("\n")
 
 	if len(records) == 0 {
@@ -171,15 +193,18 @@ func (h *HistoryViewer) renderRecord(
 	var undoTag string
 	if rec.Undone {
 		undoTag = " [undone]"
+	} else if rec.UndoPending {
+		undoTag = " [undoing]"
 	} else if rec.Undoable {
 		undoTag = " [undo]"
 	}
 
-	line := fmt.Sprintf(
-		"%s  %-*s  %s/%s%s",
-		ts, historyOperationWidth, label, rec.Namespace, rec.Resource, undoTag,
-	)
+	target := rec.Namespace + "/" + rec.Resource
+	if rec.Context != "" {
+		target += " (" + rec.Context + ")"
+	}
 
+	line := fmt.Sprintf("%s  %-*s%s  %s", ts, historyOperationWidth, label, undoTag, target)
 	line = utils.Truncate(line, maxWidth)
 
 	if selected {
@@ -197,7 +222,7 @@ func (h *HistoryViewer) renderRecord(
 
 // SelectedRecord returns the record currently under the cursor.
 func (h *HistoryViewer) SelectedRecord() (OperationRecord, bool) {
-	records := h.store.Records()
+	records := h.records()
 	if h.cursor < 0 || h.cursor >= len(records) {
 		return OperationRecord{}, false
 	}

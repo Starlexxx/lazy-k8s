@@ -57,23 +57,9 @@ func (c *Client) DeleteStatefulSet(ctx context.Context, namespace, name string) 
 func (c *Client) ScaleStatefulSet(
 	ctx context.Context,
 	namespace, name string,
-	replicas int32,
-) error {
-	namespace = c.ns(namespace)
-
-	scale, err := c.clientset.AppsV1().
-		StatefulSets(namespace).
-		GetScale(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return err
-	}
-
-	scale.Spec.Replicas = replicas
-	_, err = c.clientset.AppsV1().
-		StatefulSets(namespace).
-		UpdateScale(ctx, name, scale, metav1.UpdateOptions{})
-
-	return err
+	update FieldUpdate[int32],
+) (FieldChange[int32], error) {
+	return updateScale(ctx, c.clientset.AppsV1().StatefulSets(c.ns(namespace)), name, update)
 }
 
 func (c *Client) RestartStatefulSet(ctx context.Context, namespace, name string) error {
