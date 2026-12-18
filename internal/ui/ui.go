@@ -276,6 +276,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		msg = scoped.msg
 	}
 
+	if m.viewMode == ViewLogs {
+		// A delayed action can replace the log view without an Esc key.
+		defer func() {
+			if m.viewMode != ViewLogs {
+				m.logView.Stop()
+			}
+		}()
+	}
+
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
@@ -315,7 +324,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case ViewLogs:
 			if key.Matches(msg, m.keys.Back) {
 				m.viewMode = ViewNormal
-				m.logView.Stop()
 
 				return m, nil
 			}
@@ -522,12 +530,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
-	case components.LogLineMsg:
+	case components.LogBatchMsg:
+		if m.viewMode != ViewLogs {
+			return m, nil
+		}
+
 		var cmd tea.Cmd
 
 		m.logView, cmd = m.logView.Update(msg)
 
-		return m, cmd
+		return m, m.sessionCmd(cmd)
 
 	case panels.RefreshMsg:
 		for _, panel := range m.panels {
@@ -1281,7 +1293,7 @@ func (m *Model) showLogs() (*Model, tea.Cmd) {
 		}
 
 		m.viewMode = ViewLogs
-		cmd := m.logView.Start(m.k8sClient, pod.Namespace, pod.Name, "")
+		cmd := m.logView.Start(m.k8sClient, pod.Namespace, pod.Name, "", m.config.Defaults)
 
 		return m, m.sessionCmd(cmd)
 	}

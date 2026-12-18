@@ -18,35 +18,35 @@ import (
 
 const (
 	logBufferLimit         = 10_000
-	logTickInterval        = 100 * time.Millisecond
 	logFooterMinWidth      = 41
 	logFooterReservedWidth = 30
 )
 
-type LogLineMsg struct {
-	Line  string
+type LogBatchMsg struct {
+	Lines []string
 	Error error
+	ctx   context.Context
 	title string
+	next  tea.Cmd
 }
 
 type LogViewer struct {
-	styles    *theme.Styles
-	lines     []string
-	offset    int
-	width     int
-	height    int
-	follow    bool
-	pod       string
-	namespace string
-	container string
-	// title overrides "Logs: <pod>" when streaming from multiple pods
-	// (e.g. "Logs: Deployment/my-app (3 pods)"). Empty in single-pod mode.
+	styles       *theme.Styles
+	lines        []string
+	offset       int
+	height       int
+	follow       bool
+	pod          string
 	title        string
+	ctx          context.Context
 	cancel       context.CancelFunc
+	ended        bool
+	streamErr    error
 	maxLines     int
 	searchActive bool
 	searchInput  textinput.Model
 	searchQuery  string
+	firstLine    int
 	matchLines   []int
 	matchIndex   int
 }
@@ -54,85 +54,92 @@ type LogViewer struct {
 func NewLogViewer(styles *theme.Styles) *LogViewer {
 	return &LogViewer{
 		styles:      styles,
-		lines:       make([]string, 0),
 		follow:      true,
 		maxLines:    logBufferLimit,
 		searchInput: newViewerSearch(styles),
-		matchLines:  make([]int, 0),
 	}
 }
 
-func (l *LogViewer) Start(client *k8s.Client, namespace, pod, container string) tea.Cmd {
-	l.pod = pod
-	l.namespace = namespace
-	l.container = container
-	l.title = ""
-	l.lines = make([]string, 0)
-	l.offset = 0
+func (l *LogViewer) begin() context.Context {
+	l.Stop()
+	*l = *NewLogViewer(l.styles)
+	l.ctx, l.cancel = context.WithCancel(context.Background())
 
-	ctx, cancel := context.WithCancel(context.Background())
-	l.cancel = cancel
+	return l.ctx
+}
+
+func (l *LogViewer) Start(
+	client *k8s.Client,
+	namespace, pod, container string,
+	defaults config.DefaultsConfig,
+) tea.Cmd {
+	ctx := l.begin()
+	l.pod = pod
+	l.follow = defaults.FollowLogs
+
+	tail := defaults.LogLines
+	if tail <= 0 {
+		tail = config.DefaultLogLines
+	}
 
 	return func() tea.Msg {
-		logChan, err := client.StreamPodLogs(ctx, namespace, pod, k8s.LogOptions{
+		stream, err := client.StreamPodLogs(ctx, namespace, pod, k8s.LogOptions{
 			Container: container,
 			Follow:    true,
-			TailLines: config.DefaultLogLines,
+			TailLines: int64(tail),
 		})
 		if err != nil {
-			return LogLineMsg{Error: err}
+			return LogBatchMsg{ctx: ctx, Error: err}
 		}
 
-		go func() {
-			for logLine := range logChan {
-				if logLine.Error != nil {
-					// Send error but don't stop
-					continue
-				}
-			}
-		}()
-
-		// Initial load - get snapshot
-		logs, err := client.GetPodLogSnapshot(ctx, namespace, pod, k8s.LogOptions{
-			Container: container,
-			TailLines: config.DefaultLogLines,
-		})
-		if err != nil {
-			return LogLineMsg{Error: err}
-		}
-
-		return LogLineMsg{Line: logs}
+		return readLogBatch(ctx, stream)
 	}
 }
 
-// StartMulti tails logs from every pod matching selector, prefixing each line
-// with the pod name so multiplexed output is readable. The title reflects the
-// owning workload ("Logs: Deployment/my-app (3 pods)") rather than a pod name.
-//
-// If no pods match the selector, returns a status line instead of silent
-// emptiness — a label typo is the common reason and empty UI hides it.
+// Wait for one line, then drain at most one channel buffer without waiting
+// for another write. Only Update can schedule the next read.
+func readLogBatch(ctx context.Context, stream <-chan k8s.LogLine) tea.Msg {
+	msg := LogBatchMsg{ctx: ctx}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case line, ok := <-stream:
+			if !ok || line.Error != nil {
+				msg.Error = line.Error
+
+				return msg
+			}
+
+			msg.Lines = append(msg.Lines, strings.TrimSuffix(line.Content, "\n"))
+		}
+
+		if len(stream) == 0 || len(msg.Lines) >= cap(stream) {
+			msg.next = func() tea.Msg { return readLogBatch(ctx, stream) }
+
+			return msg
+		}
+	}
+}
+
+// Workload logs are snapshots, not a single-pod follow stream.
 func (l *LogViewer) StartMulti(
 	client *k8s.Client,
 	namespace, workloadKind, workloadName, selector string,
 ) tea.Cmd {
-	l.pod = ""
-	l.namespace = namespace
-	l.container = ""
-	l.title = "Logs: " + workloadKind + "/" + workloadName
-	l.lines = make([]string, 0)
-	l.offset = 0
-
-	ctx, cancel := context.WithCancel(context.Background())
-	l.cancel = cancel
+	ctx := l.begin()
+	title := "Logs: " + workloadKind + "/" + workloadName
+	l.title = title
 
 	return func() tea.Msg {
 		pods, err := client.ListPodsBySelector(ctx, namespace, selector)
 		if err != nil {
-			return LogLineMsg{Error: err}
+			return LogBatchMsg{ctx: ctx, Error: err}
 		}
 
 		if len(pods) == 0 {
-			return LogLineMsg{Line: "No pods match selector: " + selector + "\n"}
+			return LogBatchMsg{ctx: ctx, Lines: []string{"No pods match selector: " + selector}}
 		}
 
 		names := make([]string, 0, len(pods))
@@ -140,17 +147,20 @@ func (l *LogViewer) StartMulti(
 			names = append(names, p.Name)
 		}
 
-		title := "Logs: " + workloadKind + "/" + workloadName +
-			" (" + podCountLabel(len(names)) + ")"
-
 		logs, err := client.GetPodsLogSnapshot(ctx, namespace, names, k8s.LogOptions{
 			TailLines: config.DefaultLogLines,
 		})
-		if err != nil {
-			return LogLineMsg{Error: err, title: title}
+
+		msg := LogBatchMsg{
+			ctx:   ctx,
+			title: title + " (" + podCountLabel(len(names)) + ")",
+			Error: err,
+		}
+		if logs != "" {
+			msg.Lines = strings.Split(strings.TrimSuffix(logs, "\n"), "\n")
 		}
 
-		return LogLineMsg{Line: logs, title: title}
+		return msg
 	}
 }
 
@@ -166,11 +176,16 @@ func (l *LogViewer) Stop() {
 	if l.cancel != nil {
 		l.cancel()
 		l.cancel = nil
+		l.ctx = nil
 	}
 }
 
+func (l *LogViewer) visibleRows() int {
+	return visibleViewerRows(l.styles.Modal, l.height, l.searchActive || len(l.matchLines) > 0)
+}
+
 func (l *LogViewer) maxOffset() int {
-	return max(len(l.lines)-viewerBodyRows(l.styles.Modal, l.height), 0)
+	return max(len(l.lines)-l.visibleRows(), 0)
 }
 
 func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
@@ -186,11 +201,11 @@ func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
 			case "enter":
 				l.searchActive = false
 				l.searchInput.Blur()
+				l.searchQuery = l.searchInput.Value()
 				l.performSearch()
 
 				if len(l.matchLines) > 0 {
-					l.matchIndex = 0
-					l.offset = l.matchLines[0]
+					l.offset = l.matchLines[0] - l.firstLine
 					l.follow = false
 				}
 
@@ -199,7 +214,6 @@ func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
 				var cmd tea.Cmd
 
 				l.searchInput, cmd = l.searchInput.Update(msg)
-				l.searchQuery = l.searchInput.Value()
 
 				return l, cmd
 			}
@@ -215,7 +229,7 @@ func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
 		case "n":
 			if len(l.matchLines) > 0 {
 				l.matchIndex = (l.matchIndex + 1) % len(l.matchLines)
-				l.offset = l.matchLines[l.matchIndex]
+				l.offset = l.matchLines[l.matchIndex] - l.firstLine
 				l.follow = false
 			}
 		case "N":
@@ -225,7 +239,7 @@ func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
 					l.matchIndex = len(l.matchLines) - 1
 				}
 
-				l.offset = l.matchLines[l.matchIndex]
+				l.offset = l.matchLines[l.matchIndex] - l.firstLine
 				l.follow = false
 			}
 		case "up", "k":
@@ -274,50 +288,68 @@ func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
 			}
 		}
 
-	case LogLineMsg:
+	case LogBatchMsg:
+		if msg.ctx != l.ctx {
+			return l, nil
+		}
+
 		if msg.title != "" {
 			l.title = msg.title
 		}
 
-		if msg.Error != nil {
-			l.lines = append(l.lines, "Error: "+msg.Error.Error())
-		} else if msg.Line != "" {
-			newLines := strings.Split(msg.Line, "\n")
-			l.lines = append(l.lines, newLines...)
+		l.appendLines(msg.Lines)
 
-			if len(l.lines) > l.maxLines {
-				l.lines = l.lines[len(l.lines)-l.maxLines:]
-			}
-
-			if l.follow {
-				l.offset = l.maxOffset()
-			}
+		if msg.next == nil {
+			l.streamErr = msg.Error
+			l.ended = true
+			l.Stop()
 		}
 
-		return l, l.tickCmd()
+		return l, msg.next
 	}
 
 	return l, nil
 }
 
-func (l *LogViewer) tickCmd() tea.Cmd {
-	return tea.Tick(logTickInterval, func(time.Time) tea.Msg {
-		return nil
-	})
+func (l *LogViewer) appendLines(lines []string) {
+	l.lines = append(l.lines, lines...)
+
+	if dropped := len(l.lines) - l.maxLines; dropped > 0 {
+		clear(l.lines[:dropped])
+		l.lines = l.lines[dropped:]
+		l.offset = max(0, l.offset-dropped)
+		l.firstLine += dropped
+
+		// Matches use absolute line numbers so eviction only removes a prefix.
+		for len(l.matchLines) > 0 && l.matchLines[0] < l.firstLine {
+			l.matchLines = l.matchLines[1:]
+			l.matchIndex = max(0, l.matchIndex-1)
+		}
+	}
+
+	l.indexMatches(max(0, len(l.lines)-len(lines)))
+
+	if l.follow {
+		l.offset = l.maxOffset()
+	}
 }
 
 func (l *LogViewer) performSearch() {
-	l.matchLines = make([]int, 0)
+	l.matchLines = l.matchLines[:0]
+	l.matchIndex = 0
+	l.indexMatches(0)
+}
 
+func (l *LogViewer) indexMatches(start int) {
 	if l.searchQuery == "" {
 		return
 	}
 
 	query := strings.ToLower(l.searchQuery)
 
-	for i, line := range l.lines {
-		if strings.Contains(strings.ToLower(line), query) {
-			l.matchLines = append(l.matchLines, i)
+	for i := start; i < len(l.lines); i++ {
+		if strings.Contains(strings.ToLower(l.lines[i]), query) {
+			l.matchLines = append(l.matchLines, l.firstLine+i)
 		}
 	}
 }
@@ -327,13 +359,18 @@ func (l *LogViewer) isCurrentMatch(lineIdx int) bool {
 		return false
 	}
 
-	return l.matchLines[l.matchIndex] == lineIdx
+	return l.matchLines[l.matchIndex] == l.firstLine+lineIdx
 }
 
 func (l *LogViewer) View(width, height int) string {
-	l.width = width
 	l.height = height
 	layout := layoutViewer(l.styles.Modal, width, height)
+
+	if l.follow {
+		l.offset = l.maxOffset()
+	} else {
+		l.offset = min(l.offset, l.maxOffset())
+	}
 
 	var b strings.Builder
 
@@ -342,11 +379,19 @@ func (l *LogViewer) View(width, height int) string {
 		titleText = "Logs: " + l.pod
 	}
 
-	title := l.styles.ModalTitle.Render(titleText)
+	var indicator string
 
-	followIndicator := ""
-	if l.follow {
-		followIndicator = l.styles.StatusSuccess.Render(" [FOLLOW]")
+	switch {
+	case l.streamErr != nil:
+		indicator = l.styles.StatusError.Render(" [ERROR]")
+	case l.ended && l.title != "":
+		indicator = l.styles.Muted.Render(" [SNAPSHOT]")
+	case l.ended:
+		indicator = l.styles.Muted.Render(" [EOF]")
+	case l.follow:
+		indicator = l.styles.StatusSuccess.Render(" [FOLLOW]")
+	default:
+		indicator = l.styles.StatusWarning.Render(" [PAUSED]")
 	}
 
 	var hint string
@@ -356,8 +401,10 @@ func (l *LogViewer) View(width, height int) string {
 		hint = l.styles.Muted.Render("/ search • n/N next/prev • f follow • esc close")
 	}
 
-	titleBar := lipgloss.JoinHorizontal(lipgloss.Center, title, followIndicator, "  ", hint)
-	b.WriteString(titleBar)
+	titleWidth := layout.lineWidth - lipgloss.Width(indicator)
+	title := l.styles.ModalTitle.MarginBottom(0).Render(utils.Truncate(titleText, titleWidth))
+	titleBar := title + indicator + "  " + hint
+	b.WriteString(lipgloss.NewStyle().MaxWidth(layout.lineWidth).Render(titleBar))
 	b.WriteString("\n")
 
 	if l.searchActive {
@@ -366,22 +413,37 @@ func (l *LogViewer) View(width, height int) string {
 		b.WriteString("\n")
 	} else if l.searchQuery != "" && len(l.matchLines) > 0 {
 		label := matchLabel(l.searchQuery, l.matchIndex, len(l.matchLines))
-		matchInfo := lipgloss.NewStyle().Foreground(l.styles.Primary).Render(label)
+		matchInfo := lipgloss.NewStyle().
+			Foreground(l.styles.Primary).
+			MaxWidth(layout.lineWidth).
+			Render(label)
 		b.WriteString(matchInfo)
 		b.WriteString("\n")
 	}
 
-	b.WriteString(layout.separator)
+	if l.streamErr != nil {
+		reason := strings.Join(strings.Fields(l.streamErr.Error()), " ")
+		b.WriteString(
+			l.styles.StatusError.Render(utils.Truncate("Error: "+reason, layout.lineWidth)),
+		)
+	} else {
+		b.WriteString(strings.Repeat("─", layout.lineWidth))
+	}
+
 	b.WriteString("\n")
 
-	showSearch := l.searchActive || (l.searchQuery != "" && len(l.matchLines) > 0)
-	visibleHeight := visibleViewerRows(l.styles.Modal, height, showSearch)
+	visibleHeight := l.visibleRows()
 	endIdx := min(l.offset+visibleHeight, len(l.lines))
 
 	startIdx := max(l.offset, 0)
 
 	for i := startIdx; i < endIdx; i++ {
-		line := utils.Truncate(l.lines[i], layout.lineWidth)
+		lineWidth := layout.lineWidth
+		if l.isCurrentMatch(i) {
+			lineWidth = layout.markedLineWidth
+		}
+
+		line := utils.Truncate(l.lines[i], lineWidth)
 		highlighted := l.highlightLogLine(line)
 
 		searchMatch := l.searchQuery != "" &&
@@ -414,7 +476,8 @@ func (l *LogViewer) View(width, height int) string {
 		b.WriteString(l.styles.Muted.Render(lineInfo))
 	}
 
-	return layout.modal.Render(b.String())
+	return layout.modal.Width(layout.lineWidth + l.styles.Modal.GetHorizontalPadding()).
+		Render(b.String())
 }
 
 func (l *LogViewer) highlightLogLine(line string) string {
