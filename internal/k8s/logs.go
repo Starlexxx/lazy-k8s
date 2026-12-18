@@ -5,13 +5,18 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"sync"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
-const logStreamBufferLines = 100
+const (
+	logStreamBufferSize     = 100
+	maxConcurrentLogStreams = 5
+)
+
+var errInvalidLogSelector = errors.New("workload logs require a valid, non-empty pod selector")
 
 type LogOptions struct {
 	Container    string
@@ -22,7 +27,11 @@ type LogOptions struct {
 	SinceSeconds *int64
 }
 
-type LogLine struct {
+type LogEvent struct {
+	// Pod is set only for workload events, including per-pod errors.
+	Pod string
+	// +1 on successful open, -1 on close, zero for log lines and errors.
+	ConnectedDelta int
 	// Content includes the trailing LF when present. A final unterminated line
 	// precedes any read error, which is delivered as a separate message.
 	Content string
@@ -33,53 +42,121 @@ func (c *Client) StreamPodLogs(
 	ctx context.Context,
 	namespace, podName string,
 	opts LogOptions,
-) (<-chan LogLine, error) {
+) (<-chan LogEvent, error) {
+	stream, err := c.openPodLogs(ctx, namespace, podName, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	events := make(chan LogEvent, logStreamBufferSize)
+
+	go func() {
+		defer close(events)
+
+		pumpLogLines(ctx, stream, "", events)
+	}()
+
+	return events, nil
+}
+
+// StreamWorkloadLogs lists matching pods once and returns the total before
+// any stream has to open. Queued pods start when a worker becomes available.
+func (c *Client) StreamWorkloadLogs(
+	ctx context.Context,
+	namespace, selector string,
+	opts LogOptions,
+) (<-chan LogEvent, int, error) {
+	parsed, err := labels.Parse(selector)
+	if err != nil || parsed.Empty() {
+		return nil, 0, errInvalidLogSelector
+	}
+
 	namespace = c.ns(namespace)
 
+	pods, err := c.ListPodsBySelector(ctx, namespace, selector)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	pending := make(chan string, len(pods))
+	for i := range pods {
+		pending <- pods[i].Name
+	}
+
+	close(pending)
+
+	events := make(chan LogEvent, logStreamBufferSize)
+
+	var workers sync.WaitGroup
+
+	for range min(len(pods), maxConcurrentLogStreams) {
+		workers.Go(func() {
+			for pod := range pending {
+				if ctx.Err() != nil {
+					return
+				}
+
+				stream, err := c.openPodLogs(ctx, namespace, pod, opts)
+				if err != nil {
+					sendLogEvent(ctx, events, LogEvent{Pod: pod, Error: err})
+
+					continue
+				}
+
+				pumpLogLines(ctx, stream, pod, events)
+			}
+		})
+	}
+
+	go func() {
+		workers.Wait()
+		close(events)
+	}()
+
+	return events, len(pods), nil
+}
+
+func (c *Client) openPodLogs(
+	ctx context.Context,
+	namespace, podName string,
+	opts LogOptions,
+) (io.ReadCloser, error) {
 	podLogOpts := &corev1.PodLogOptions{
-		Container:  opts.Container,
-		Follow:     opts.Follow,
-		Previous:   opts.Previous,
-		Timestamps: opts.Timestamps,
+		Container:    opts.Container,
+		Follow:       opts.Follow,
+		Previous:     opts.Previous,
+		Timestamps:   opts.Timestamps,
+		SinceSeconds: opts.SinceSeconds,
 	}
 
 	if opts.TailLines > 0 {
 		podLogOpts.TailLines = &opts.TailLines
 	}
 
-	if opts.SinceSeconds != nil {
-		podLogOpts.SinceSeconds = opts.SinceSeconds
-	}
-
-	stream, err := c.clientset.CoreV1().Pods(namespace).GetLogs(podName, podLogOpts).Stream(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	logChan := make(chan LogLine, logStreamBufferLines)
-
-	go pumpLogLines(ctx, stream, logChan)
-
-	return logChan, nil
+	return c.clientset.CoreV1().Pods(c.ns(namespace)).GetLogs(podName, podLogOpts).Stream(ctx)
 }
 
-// pumpLogLines reads lines from stream into logChan until the stream ends or
-// ctx is canceled. Sends select on ctx.Done() so the goroutine can't block
-// forever on a full channel once the consumer is gone.
-func pumpLogLines(ctx context.Context, stream io.ReadCloser, logChan chan<- LogLine) {
-	defer close(logChan)
+func sendLogEvent(ctx context.Context, events chan<- LogEvent, event LogEvent) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case events <- event:
+		return true
+	}
+}
+
+func pumpLogLines(ctx context.Context, stream io.ReadCloser, pod string, events chan<- LogEvent) {
 	defer func() { _ = stream.Close() }()
 
-	reader := bufio.NewReader(stream)
-
-	send := func(l LogLine) bool {
-		select {
-		case <-ctx.Done():
-			return false
-		case logChan <- l:
-			return true
+	if pod != "" {
+		if !sendLogEvent(ctx, events, LogEvent{Pod: pod, ConnectedDelta: 1}) {
+			return
 		}
+
+		defer sendLogEvent(ctx, events, LogEvent{Pod: pod, ConnectedDelta: -1})
 	}
+
+	reader := bufio.NewReader(stream)
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -88,108 +165,16 @@ func pumpLogLines(ctx context.Context, stream io.ReadCloser, logChan chan<- LogL
 			return
 		}
 
-		if line != "" && !send(LogLine{Content: line}) {
+		if line != "" && !sendLogEvent(ctx, events, LogEvent{Pod: pod, Content: line}) {
 			return
 		}
 
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
-				send(LogLine{Error: err})
+				sendLogEvent(ctx, events, LogEvent{Pod: pod, Error: err})
 			}
 
 			return
 		}
 	}
-}
-
-func (c *Client) GetPodLogSnapshot(
-	ctx context.Context,
-	namespace, podName string,
-	opts LogOptions,
-) (string, error) {
-	namespace = c.ns(namespace)
-
-	podLogOpts := &corev1.PodLogOptions{
-		Container:  opts.Container,
-		Previous:   opts.Previous,
-		Timestamps: opts.Timestamps,
-	}
-
-	if opts.TailLines > 0 {
-		podLogOpts.TailLines = &opts.TailLines
-	}
-
-	result := c.clientset.CoreV1().Pods(namespace).GetLogs(podName, podLogOpts).Do(ctx)
-	if result.Error() != nil {
-		return "", result.Error()
-	}
-
-	raw, err := result.Raw()
-	if err != nil {
-		return "", err
-	}
-
-	return string(raw), nil
-}
-
-// GetPodsLogSnapshot fetches a log snapshot from every named pod concurrently
-// and returns a single blob where each line is prefixed with "[podName] ".
-// Pods that fail to return logs surface as error lines rather than aborting
-// the whole call — one broken pod shouldn't hide logs from the rest.
-func (c *Client) GetPodsLogSnapshot(
-	ctx context.Context,
-	namespace string,
-	podNames []string,
-	opts LogOptions,
-) (string, error) {
-	namespace = c.ns(namespace)
-
-	if len(podNames) == 0 {
-		return "", nil
-	}
-
-	type podResult struct {
-		name    string
-		content string
-		err     error
-	}
-
-	results := make([]podResult, len(podNames))
-
-	var wg sync.WaitGroup
-
-	for i, name := range podNames {
-		wg.Add(1)
-
-		go func(idx int, podName string) {
-			defer wg.Done()
-
-			content, err := c.GetPodLogSnapshot(ctx, namespace, podName, opts)
-			results[idx] = podResult{name: podName, content: content, err: err}
-		}(i, name)
-	}
-
-	wg.Wait()
-
-	var b strings.Builder
-
-	for _, r := range results {
-		if r.err != nil {
-			b.WriteString("[" + r.name + "] <error: " + r.err.Error() + ">\n")
-
-			continue
-		}
-
-		for line := range strings.SplitSeq(r.content, "\n") {
-			if line == "" {
-				continue
-			}
-
-			b.WriteString("[" + r.name + "] ")
-			b.WriteString(line)
-			b.WriteString("\n")
-		}
-	}
-
-	return b.String(), nil
 }
