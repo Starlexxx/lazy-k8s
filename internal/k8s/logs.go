@@ -22,9 +22,9 @@ type LogOptions struct {
 	SinceSeconds *int64
 }
 
-// Content includes the trailing LF when present. A final unterminated line
-// precedes any read error, which is delivered as a separate message.
 type LogLine struct {
+	// Content includes the trailing LF when present. A final unterminated line
+	// precedes any read error, which is delivered as a separate message.
 	Content string
 	Error   error
 }
