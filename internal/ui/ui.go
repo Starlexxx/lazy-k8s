@@ -1284,8 +1284,6 @@ func (m *Model) showLogs() (*Model, tea.Cmd) {
 
 	activePanel := m.panels[m.activePanelIdx]
 
-	// Single-pod logs keep the original code path; workload panels fan out
-	// across every pod matched by the workload's pod selector.
 	if podPanel, ok := activePanel.(*panels.PodsPanel); ok {
 		pod := podPanel.SelectedPod()
 		if pod == nil {
@@ -1312,7 +1310,7 @@ func (m *Model) showLogs() (*Model, tea.Cmd) {
 	}
 
 	m.viewMode = ViewLogs
-	cmd := m.logView.StartMulti(m.k8sClient, namespace, kind, name, selector)
+	cmd := m.logView.StartMulti(m.k8sClient, namespace, kind, name, selector, m.config.Defaults)
 
 	return m, m.sessionCmd(cmd)
 }

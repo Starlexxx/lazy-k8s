@@ -23,32 +23,35 @@ const (
 )
 
 type LogBatchMsg struct {
-	Lines []string
-	Error error
-	ctx   context.Context
-	title string
-	next  tea.Cmd
+	Lines          []string
+	Error          error
+	ctx            context.Context
+	totalPods      int
+	connectedDelta int
+	next           tea.Cmd
 }
 
 type LogViewer struct {
-	styles       *theme.Styles
-	lines        []string
-	offset       int
-	height       int
-	follow       bool
-	pod          string
-	title        string
-	ctx          context.Context
-	cancel       context.CancelFunc
-	ended        bool
-	streamErr    error
-	maxLines     int
-	searchActive bool
-	searchInput  textinput.Model
-	searchQuery  string
-	firstLine    int
-	matchLines   []int
-	matchIndex   int
+	styles        *theme.Styles
+	lines         []string
+	offset        int
+	height        int
+	follow        bool
+	pod           string
+	title         string
+	totalPods     int
+	connectedPods int
+	ctx           context.Context
+	cancel        context.CancelFunc
+	ended         bool
+	streamErr     error
+	maxLines      int
+	searchActive  bool
+	searchInput   textinput.Model
+	searchQuery   string
+	firstLine     int
+	matchLines    []int
+	matchIndex    int
 }
 
 func NewLogViewer(styles *theme.Styles) *LogViewer {
@@ -60,21 +63,10 @@ func NewLogViewer(styles *theme.Styles) *LogViewer {
 	}
 }
 
-func (l *LogViewer) begin() context.Context {
+func (l *LogViewer) begin(defaults config.DefaultsConfig) (context.Context, k8s.LogOptions) {
 	l.Stop()
 	*l = *NewLogViewer(l.styles)
 	l.ctx, l.cancel = context.WithCancel(context.Background())
-
-	return l.ctx
-}
-
-func (l *LogViewer) Start(
-	client *k8s.Client,
-	namespace, pod, container string,
-	defaults config.DefaultsConfig,
-) tea.Cmd {
-	ctx := l.begin()
-	l.pod = pod
 	l.follow = defaults.FollowLogs
 
 	tail := defaults.LogLines
@@ -82,12 +74,20 @@ func (l *LogViewer) Start(
 		tail = config.DefaultLogLines
 	}
 
+	return l.ctx, k8s.LogOptions{Follow: true, TailLines: int64(tail)}
+}
+
+func (l *LogViewer) Start(
+	client *k8s.Client,
+	namespace, pod, container string,
+	defaults config.DefaultsConfig,
+) tea.Cmd {
+	ctx, opts := l.begin(defaults)
+	l.pod = pod
+	opts.Container = container
+
 	return func() tea.Msg {
-		stream, err := client.StreamPodLogs(ctx, namespace, pod, k8s.LogOptions{
-			Container: container,
-			Follow:    true,
-			TailLines: int64(tail),
-		})
+		stream, err := client.StreamPodLogs(ctx, namespace, pod, opts)
 		if err != nil {
 			return LogBatchMsg{ctx: ctx, Error: err}
 		}
@@ -96,71 +96,75 @@ func (l *LogViewer) Start(
 	}
 }
 
-// Wait for one line, then drain at most one channel buffer without waiting
+// Wait for one event, then drain at most one channel buffer without waiting
 // for another write. Only Update can schedule the next read.
-func readLogBatch(ctx context.Context, stream <-chan k8s.LogLine) tea.Msg {
+func readLogBatch(ctx context.Context, stream <-chan k8s.LogEvent) tea.Msg {
 	msg := LogBatchMsg{ctx: ctx}
 
-	for {
+	for range max(1, cap(stream)) {
 		select {
 		case <-ctx.Done():
 			return nil
-		case line, ok := <-stream:
-			if !ok || line.Error != nil {
-				msg.Error = line.Error
+		case event, ok := <-stream:
+			if !ok || (event.Error != nil && event.Pod == "") {
+				msg.Error = event.Error
 
 				return msg
 			}
 
-			msg.Lines = append(msg.Lines, strings.TrimSuffix(line.Content, "\n"))
+			if event.ConnectedDelta != 0 {
+				msg.connectedDelta += event.ConnectedDelta
+			} else {
+				msg.Lines = append(msg.Lines, formatLogLine(event))
+			}
 		}
 
-		if len(stream) == 0 || len(msg.Lines) >= cap(stream) {
-			msg.next = func() tea.Msg { return readLogBatch(ctx, stream) }
-
-			return msg
+		if len(stream) == 0 {
+			break
 		}
 	}
+
+	msg.next = func() tea.Msg { return readLogBatch(ctx, stream) }
+
+	return msg
 }
 
-// Workload logs are snapshots, not a single-pod follow stream.
+func formatLogLine(event k8s.LogEvent) string {
+	line := strings.TrimSuffix(event.Content, "\n")
+	if event.Pod == "" {
+		return line
+	}
+
+	if event.Error != nil {
+		line = "<error: " + strings.Join(strings.Fields(event.Error.Error()), " ") + ">"
+	}
+
+	return "[" + event.Pod + "] " + line
+}
+
 func (l *LogViewer) StartMulti(
 	client *k8s.Client,
 	namespace, workloadKind, workloadName, selector string,
+	defaults config.DefaultsConfig,
 ) tea.Cmd {
-	ctx := l.begin()
-	title := "Logs: " + workloadKind + "/" + workloadName
-	l.title = title
+	ctx, opts := l.begin(defaults)
+	l.title = "Logs: " + workloadKind + "/" + workloadName
 
 	return func() tea.Msg {
-		pods, err := client.ListPodsBySelector(ctx, namespace, selector)
+		stream, total, err := client.StreamWorkloadLogs(ctx, namespace, selector, opts)
 		if err != nil {
 			return LogBatchMsg{ctx: ctx, Error: err}
 		}
 
-		if len(pods) == 0 {
+		if total == 0 {
 			return LogBatchMsg{ctx: ctx, Lines: []string{"No pods match selector: " + selector}}
 		}
 
-		names := make([]string, 0, len(pods))
-		for _, p := range pods {
-			names = append(names, p.Name)
+		return LogBatchMsg{
+			ctx:       ctx,
+			totalPods: total,
+			next:      func() tea.Msg { return readLogBatch(ctx, stream) },
 		}
-
-		logs, err := client.GetPodsLogSnapshot(ctx, namespace, names, k8s.LogOptions{
-			TailLines: config.DefaultLogLines,
-		})
-
-		msg := LogBatchMsg{
-			ctx:   ctx,
-			title: title + " (" + podCountLabel(len(names)) + ")",
-			Error: err,
-		}
-		if logs != "" {
-			msg.Lines = strings.Split(strings.TrimSuffix(logs, "\n"), "\n")
-		}
-
-		return msg
 	}
 }
 
@@ -293,10 +297,11 @@ func (l *LogViewer) Update(msg tea.Msg) (*LogViewer, tea.Cmd) {
 			return l, nil
 		}
 
-		if msg.title != "" {
-			l.title = msg.title
+		if msg.totalPods > 0 {
+			l.totalPods = msg.totalPods
 		}
 
+		l.connectedPods += msg.connectedDelta
 		l.appendLines(msg.Lines)
 
 		if msg.next == nil {
@@ -384,14 +389,17 @@ func (l *LogViewer) View(width, height int) string {
 	switch {
 	case l.streamErr != nil:
 		indicator = l.styles.StatusError.Render(" [ERROR]")
-	case l.ended && l.title != "":
-		indicator = l.styles.Muted.Render(" [SNAPSHOT]")
 	case l.ended:
 		indicator = l.styles.Muted.Render(" [EOF]")
 	case l.follow:
 		indicator = l.styles.StatusSuccess.Render(" [FOLLOW]")
 	default:
 		indicator = l.styles.StatusWarning.Render(" [PAUSED]")
+	}
+
+	if l.totalPods > 0 {
+		count := strconv.Itoa(l.connectedPods) + "/" + podCountLabel(l.totalPods)
+		indicator = " (" + count + ")" + indicator
 	}
 
 	var hint string
